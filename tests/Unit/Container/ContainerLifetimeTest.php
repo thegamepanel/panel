@@ -3,13 +3,16 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Container;
 
+use Engine\Container\Attributes\Provide;
 use Engine\Container\Bindings\Binding;
 use Engine\Container\Bindings\BindingCatalogue;
 use Engine\Container\Container;
+use Engine\Container\Exceptions\DependencyResolutionException;
 use Engine\Container\Exceptions\DisposalException;
 use Engine\Container\Exceptions\LifetimeException;
 use Engine\Container\Resolution;
 use Engine\Container\Resolvers\GenericResolver;
+use Engine\Container\Resolvers\ProviderResolver;
 use Engine\Container\Resolvers\ResolverCatalogue;
 use Engine\Support\Lifetime;
 use PHPUnit\Framework\Attributes\Group;
@@ -19,6 +22,8 @@ use ReflectionClass;
 use RuntimeException;
 use Tests\Unit\Container\Fixtures\BothLifetimesClass;
 use Tests\Unit\Container\Fixtures\ClassWithMethods;
+use Tests\Unit\Container\Fixtures\ClassWithProvider;
+use Tests\Unit\Container\Fixtures\ClassWithUnprovidableProvider;
 use Tests\Unit\Container\Fixtures\DisposableCycleClass;
 use Tests\Unit\Container\Fixtures\DisposableCycleParent;
 use Tests\Unit\Container\Fixtures\DisposableProcessClass;
@@ -452,9 +457,60 @@ class ContainerLifetimeTest extends TestCase
         $this->assertNotSame($instance, $container->resolve(Resolution::for(DisposableCycleClass::class)));
     }
 
+    // -------------------------------------------------------------------------
+    // Providers
+    // -------------------------------------------------------------------------
+
+    /**
+     * - A provider resolves against whichever cycle is open when get() is called, so
+     *   it returns the current cycle's instance across two cycles.
+     */
+    #[Test]
+    public function providerReturnsTheCurrentCyclesInstanceAcrossTwoCycles(): void
+    {
+        $container = $this->buildContainerWithProviderResolver();
+        $consumer  = $container->resolve(Resolution::for(ClassWithProvider::class));
+
+        $container->openCycle();
+        $first      = $consumer->provider->get();
+        $firstAgain = $consumer->provider->get();
+        $container->closeCycle();
+
+        $container->openCycle();
+        $second = $consumer->provider->get();
+        $container->closeCycle();
+
+        $this->assertInstanceOf(PerCycleClass::class, $first);
+        $this->assertSame($first, $firstAgain);
+        $this->assertNotSame($first, $second);
+    }
+
+    /**
+     * - A provided class that is neither bound nor constructible fails when the
+     *   provider is built, not on the first call to get().
+     */
+    #[Test]
+    public function unprovidableClassFailsWhenTheProviderIsBuilt(): void
+    {
+        $container = $this->buildContainerWithProviderResolver();
+
+        try {
+            $container->resolve(Resolution::for(ClassWithUnprovidableProvider::class));
+            $this->fail('Building the provider should have thrown.');
+        } catch (DependencyResolutionException $e) {
+            $this->assertInstanceOf(DependencyResolutionException::class, $e->getPrevious());
+            $this->assertStringStartsWith('Cannot provide', $e->getPrevious()->getMessage());
+        }
+    }
+
     private function buildContainer(Binding ...$bindings): Container
     {
         return $this->buildContainerWithResolvers([], ...$bindings);
+    }
+
+    private function buildContainerWithProviderResolver(Binding ...$bindings): Container
+    {
+        return $this->buildContainerWithResolvers([Provide::class => ProviderResolver::class], ...$bindings);
     }
 
     /**

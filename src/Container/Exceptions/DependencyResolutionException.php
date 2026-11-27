@@ -49,6 +49,14 @@ final class DependencyResolutionException extends RuntimeException implements Co
         ));
     }
 
+    public static function provider(string $class): self
+    {
+        return new self(sprintf(
+            'Cannot provide "%s", as it has no binding and cannot be constructed.',
+            $class,
+        ));
+    }
+
     public static function namedAndQualified(): self
     {
         return new self(

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Container\Bindings;
 
 use Engine\Container\Bindings\BindingBuilder;
+use Engine\Support\Lifetime;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -14,8 +15,8 @@ use Tests\Unit\Container\Fixtures\TestQualifier;
 class BindingBuilderTest extends TestCase
 {
     /**
-     * - A new binding defaults to shared, eager, non-liminal, with no concrete,
-     *   instance, factory, name, qualifier or aliases.
+     * - A new binding defaults to eager and non-liminal, with no lifetime,
+     *   disposer, concrete, instance, factory, name, qualifier or aliases.
      */
     #[Test]
     public function constructorSetsDefaultsCorrectly(): void
@@ -32,7 +33,8 @@ class BindingBuilderTest extends TestCase
         $this->assertNull($builder->qualifier);
         $this->assertFalse($builder->liminal);
         $this->assertFalse($builder->lazily);
-        $this->assertTrue($builder->shared);
+        $this->assertNull($builder->lifetime, 'A new binding should declare no lifetime.');
+        $this->assertNull($builder->disposer);
     }
 
     /**
@@ -152,16 +154,44 @@ class BindingBuilderTest extends TestCase
     }
 
     /**
-     * - Marking a binding as not-shared means a new instance is created on each
-     *   resolution rather than reusing a cached one.
+     * - Declaring a lifetime records it on the builder, and returns the same
+     *   builder for fluent chaining.
      */
     #[Test]
-    public function notSharedMutatesAndReturnsTheSameInstance(): void
+    public function lifetimeMutatesAndReturnsTheSameInstance(): void
     {
         $builder = new BindingBuilder('my-scope', ClassWithMethods::class);
-        $result  = $builder->notShared();
+        $result  = $builder->lifetime(Lifetime::Cycle);
 
         $this->assertSame($builder, $result);
-        $this->assertFalse($builder->shared);
+        $this->assertSame(Lifetime::Cycle, $builder->lifetime);
+    }
+
+    /**
+     * - Declaring a binding transient is shorthand for the 'Transient' lifetime.
+     */
+    #[Test]
+    public function transientMutatesAndReturnsTheSameInstance(): void
+    {
+        $builder = new BindingBuilder('my-scope', ClassWithMethods::class);
+        $result  = $builder->transient();
+
+        $this->assertSame($builder, $result);
+        $this->assertSame(Lifetime::Transient, $builder->lifetime);
+    }
+
+    /**
+     * - Declaring a disposal callback records it on the builder, and returns the
+     *   same builder for fluent chaining.
+     */
+    #[Test]
+    public function disposeUsingMutatesAndReturnsTheSameInstance(): void
+    {
+        $disposer = static fn (ClassWithMethods $instance) => null;
+        $builder  = new BindingBuilder('my-scope', ClassWithMethods::class);
+        $result   = $builder->disposeUsing($disposer);
+
+        $this->assertSame($builder, $result);
+        $this->assertSame($disposer, $builder->disposer);
     }
 }

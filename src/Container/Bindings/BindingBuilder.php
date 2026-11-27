@@ -5,6 +5,7 @@ namespace Engine\Container\Bindings;
 
 use Closure;
 use Engine\Container\Contracts\Qualifier;
+use Engine\Support\Lifetime;
 
 /**
  * Binding Builder
@@ -87,11 +88,18 @@ final class BindingBuilder
     private(set) bool $lazily = false;
 
     /**
-     * Flag indicating whether this binding should be shared.
+     * The lifetime declared for this binding, or null if none is declared.
      *
-     * @var bool
+     * @var Lifetime|null
      */
-    private(set) bool $shared = true;
+    private(set) ?Lifetime $lifetime = null;
+
+    /**
+     * The callback used to dispose of an instance of this binding.
+     *
+     * @var (Closure(TAbstract): mixed)|null
+     */
+    private(set) ?Closure $disposer = null;
 
     /**
      * @param string                  $scope
@@ -199,13 +207,39 @@ final class BindingBuilder
     }
 
     /**
-     * Flag the binding as not shared.
+     * Declare the lifetime of the binding.
+     *
+     * @param Lifetime $lifetime
      *
      * @return static
      */
-    public function notShared(): self
+    public function lifetime(Lifetime $lifetime): self
     {
-        $this->shared = false;
+        $this->lifetime = $lifetime;
+
+        return $this;
+    }
+
+    /**
+     * Declare the binding as transient.
+     *
+     * @return static
+     */
+    public function transient(): self
+    {
+        return $this->lifetime(Lifetime::Transient);
+    }
+
+    /**
+     * Use the given callback to dispose of an instance of the binding.
+     *
+     * @param Closure(TAbstract): mixed $disposer
+     *
+     * @return static
+     */
+    public function disposeUsing(Closure $disposer): self
+    {
+        $this->disposer = $disposer;
 
         return $this;
     }

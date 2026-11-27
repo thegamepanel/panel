@@ -21,6 +21,7 @@ use Engine\Container\Resolution;
 use Engine\Container\Resolvers\GenericResolver;
 use Engine\Container\Resolvers\GhostResolver;
 use Engine\Container\Resolvers\ResolverCatalogue;
+use Engine\Support\Lifetime;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -111,14 +112,14 @@ class ContainerTest extends TestCase
     }
 
     /**
-     * - A lazy resolution of a class with no properties that could trigger initialisation
-     *   is constructed straight away and cached, so a second resolution returns the same
-     *   instance.
+     * - A lazy resolution of a bound class with no properties that could trigger
+     *   initialisation is constructed straight away and cached, so a second resolution
+     *   returns the same instance.
      */
     #[Test]
     public function resolveWithLazilyConstructsAndCachesClassWithNoProperties(): void
     {
-        $container = $this->buildContainer();
+        $container = $this->buildContainerWith(new Binding(ClassWithMethods::class));
 
         $first  = $container->resolve(Resolution::for(ClassWithMethods::class)->lazily());
         $second = $container->resolve(Resolution::for(ClassWithMethods::class)->lazily());
@@ -584,7 +585,7 @@ class ContainerTest extends TestCase
     public function resolveWithSharedBindingReturnsSameInstanceOnSubsequentCalls(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(ClassWithMethods::class, shared: true),
+            new Binding(ClassWithMethods::class),
         );
 
         $first  = $container->resolve(Resolution::for(ClassWithMethods::class));
@@ -601,7 +602,7 @@ class ContainerTest extends TestCase
     public function resolveWithNotSharedBindingReturnsNewInstanceEachTime(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(ClassWithMethods::class, shared: false),
+            new Binding(ClassWithMethods::class, lifetime: Lifetime::Transient),
         );
 
         $first  = $container->resolve(Resolution::for(ClassWithMethods::class));
@@ -611,18 +612,18 @@ class ContainerTest extends TestCase
     }
 
     /**
-     * - A class with no binding is shared, so a second resolution returns the instance
-     *   the first constructed.
+     * - A class with no binding is 'Transient', so a second resolution constructs a new
+     *   instance.
      */
     #[Test]
-    public function resolveClassWithNoBindingReturnsSameInstanceOnSubsequentCalls(): void
+    public function resolveClassWithNoBindingReturnsNewInstanceEachTime(): void
     {
         $container = $this->buildContainerWith();
 
         $first  = $container->resolve(Resolution::for(ClassWithMethods::class));
         $second = $container->resolve(Resolution::for(ClassWithMethods::class));
 
-        $this->assertSame($first, $second);
+        $this->assertNotSame($first, $second);
     }
 
     // -------------------------------------------------------------------------
@@ -638,7 +639,7 @@ class ContainerTest extends TestCase
     {
         $expected  = new ClassWithMethods();
         $container = $this->buildContainerWith(
-            new Binding(ClassWithMethods::class, factory: static fn () => $expected, shared: true),
+            new Binding(ClassWithMethods::class, factory: static fn () => $expected),
         );
 
         $result = $container->resolve(Resolution::for(ClassWithMethods::class));
@@ -655,7 +656,7 @@ class ContainerTest extends TestCase
     {
         $expected  = new ClassWithMethods();
         $container = $this->buildContainerWith(
-            new Binding(ClassWithMethods::class, instance: $expected, shared: true),
+            new Binding(ClassWithMethods::class, instance: $expected),
         );
 
         $result = $container->resolve(Resolution::for(ClassWithMethods::class));
@@ -671,7 +672,7 @@ class ContainerTest extends TestCase
     public function resolveWithBindingConcreteInstantiatesConcreteClass(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(AbstractInterface::class, concrete: ConcreteClass::class, shared: true),
+            new Binding(AbstractInterface::class, concrete: ConcreteClass::class),
         );
 
         $result = $container->resolve(Resolution::for(AbstractInterface::class));
@@ -692,7 +693,7 @@ class ContainerTest extends TestCase
     public function resolveWithLiminalBindingReturnsSameInstanceWhileAlive(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(ClassWithMethods::class, liminal: true, shared: true),
+            new Binding(ClassWithMethods::class, liminal: true),
         );
 
         $first  = $container->resolve(Resolution::for(ClassWithMethods::class));
@@ -716,7 +717,7 @@ class ContainerTest extends TestCase
     public function resolveWithLiminalResolutionStoresInstanceAsWeakReference(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(ClassWithProperty::class, shared: true),
+            new Binding(ClassWithProperty::class),
         );
         $resolution = Resolution::for(ClassWithProperty::class)->liminal();
 
@@ -742,7 +743,7 @@ class ContainerTest extends TestCase
         // ClassWithMethods has no constructor and no #[Liminal] attribute;
         // the liminal flag must survive the auto-wiring code path unchanged.
         $container = $this->buildContainerWith(
-            new Binding(ClassWithMethods::class, shared: true),
+            new Binding(ClassWithMethods::class),
         );
         $resolution = Resolution::for(ClassWithMethods::class)->liminal();
 
@@ -762,7 +763,7 @@ class ContainerTest extends TestCase
     public function resolveLiminalClassReturnsSameInstanceWhileAlive(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(LiminalClass::class, shared: true),
+            new Binding(LiminalClass::class),
         );
 
         $first  = $container->resolve(Resolution::for(LiminalClass::class));
@@ -786,7 +787,7 @@ class ContainerTest extends TestCase
     public function resolveAbstractWithLiminalConcreteReturnsSameInstanceWhileAlive(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(AbstractInterface::class, concrete: LiminalClass::class, shared: true),
+            new Binding(AbstractInterface::class, concrete: LiminalClass::class),
         );
 
         $first  = $container->resolve(Resolution::for(AbstractInterface::class));
@@ -810,7 +811,7 @@ class ContainerTest extends TestCase
     public function resolveLiminalConcreteViaAliasSharesEntryWithAbstract(): void
     {
         $container = $this->buildContainerWithAlias(
-            new Binding(AbstractInterface::class, concrete: LiminalClass::class, shared: true),
+            new Binding(AbstractInterface::class, concrete: LiminalClass::class),
             [LiminalClass::class => AbstractInterface::class],
         );
 
@@ -835,7 +836,7 @@ class ContainerTest extends TestCase
     public function resolveFactoryBindingForLiminalClassReturnsSameInstanceWhileAlive(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(LiminalClass::class, factory: fn () => new LiminalClass(), shared: true),
+            new Binding(LiminalClass::class, factory: fn () => new LiminalClass()),
         );
 
         $first  = $container->resolve(Resolution::for(LiminalClass::class));
@@ -851,20 +852,26 @@ class ContainerTest extends TestCase
     }
 
     /**
-     * - A binding marked liminal but not shared returns a new instance each time, since
-     *   liminality only chooses the cache and never turns sharing on.
+     * - A binding marked liminal and 'Transient' is held weakly as 'Process', so a
+     *   second resolution returns the same instance while it is alive.
      */
     #[Test]
-    public function resolveWithUnsharedLiminalBindingReturnsNewInstanceEachTime(): void
+    public function resolveWithTransientLiminalBindingIsHeldWeaklyAsProcess(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(ClassWithMethods::class, liminal: true, shared: false),
+            new Binding(ClassWithMethods::class, liminal: true, lifetime: Lifetime::Transient),
         );
 
         $first  = $container->resolve(Resolution::for(ClassWithMethods::class));
         $second = $container->resolve(Resolution::for(ClassWithMethods::class));
 
-        $this->assertNotSame($first, $second);
+        $this->assertSame($first, $second);
+
+        $weak = WeakReference::create($first);
+        unset($first, $second);
+        gc_collect_cycles();
+
+        $this->assertNull($weak->get());
     }
 
     /**
@@ -875,7 +882,7 @@ class ContainerTest extends TestCase
     #[Test]
     public function resolveWithNamedLiminalBindingReturnsSameInstanceWhileAlive(): void
     {
-        $namedBinding = new Binding(ClassWithMethods::class, liminal: true, shared: true);
+        $namedBinding = new Binding(ClassWithMethods::class, liminal: true);
         $mainBinding  = new Binding(ClassWithMethods::class, namedMap: ['primary' => $namedBinding]);
         $container    = $this->buildContainerWith($mainBinding);
 
@@ -899,7 +906,7 @@ class ContainerTest extends TestCase
     #[Test]
     public function resolveWithQualifiedLiminalBindingReturnsSameInstanceWhileAlive(): void
     {
-        $qualBinding = new Binding(ClassWithMethods::class, liminal: true, shared: true);
+        $qualBinding = new Binding(ClassWithMethods::class, liminal: true);
         $mainBinding = new Binding(ClassWithMethods::class, qualifiedMap: [TestQualifier::class => $qualBinding]);
         $container   = $this->buildContainerWith($mainBinding);
 
@@ -922,7 +929,7 @@ class ContainerTest extends TestCase
     #[Test]
     public function resolveWithNamedBindingDoesNotInheritLiminalFromParent(): void
     {
-        $namedBinding = new Binding(ClassWithMethods::class, shared: true);
+        $namedBinding = new Binding(ClassWithMethods::class);
         $mainBinding  = new Binding(ClassWithMethods::class, namedMap: ['primary' => $namedBinding], liminal: true);
         $container    = $this->buildContainerWith($mainBinding);
 
@@ -946,7 +953,7 @@ class ContainerTest extends TestCase
     public function resolveWithLiminalBindingSharesEntryWithLiminalResolution(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(ClassWithMethods::class, liminal: true, shared: true),
+            new Binding(ClassWithMethods::class, liminal: true),
         );
 
         $plain   = $container->resolve(Resolution::for(ClassWithMethods::class));
@@ -964,7 +971,7 @@ class ContainerTest extends TestCase
     public function resolveWithLiminalResolutionDoesNotReturnNonLiminalSharedInstance(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(ClassWithMethods::class, shared: true),
+            new Binding(ClassWithMethods::class),
         );
 
         $sharedInstance  = $container->resolve(Resolution::for(ClassWithMethods::class));
@@ -980,7 +987,7 @@ class ContainerTest extends TestCase
     #[Test]
     public function resolveWithNamedLiminalResolutionReturnsSameInstanceWhileAlive(): void
     {
-        $namedBinding = new Binding(ClassWithMethods::class, shared: true);
+        $namedBinding = new Binding(ClassWithMethods::class);
         $mainBinding  = new Binding(ClassWithMethods::class, namedMap: ['primary' => $namedBinding]);
         $container    = $this->buildContainerWith($mainBinding);
 
@@ -997,7 +1004,7 @@ class ContainerTest extends TestCase
     #[Test]
     public function resolveWithQualifiedLiminalResolutionReturnsSameInstanceWhileAlive(): void
     {
-        $qualBinding = new Binding(ClassWithMethods::class, shared: true);
+        $qualBinding = new Binding(ClassWithMethods::class);
         $mainBinding = new Binding(ClassWithMethods::class, qualifiedMap: [TestQualifier::class => $qualBinding]);
         $container   = $this->buildContainerWith($mainBinding);
 
@@ -1014,8 +1021,8 @@ class ContainerTest extends TestCase
     #[Test]
     public function resolveWithLiminalResolutionDoesNotReturnNamedLiminalInstance(): void
     {
-        $namedBinding = new Binding(ClassWithMethods::class, shared: true);
-        $mainBinding  = new Binding(ClassWithMethods::class, shared: true, namedMap: ['primary' => $namedBinding]);
+        $namedBinding = new Binding(ClassWithMethods::class);
+        $mainBinding  = new Binding(ClassWithMethods::class, namedMap: ['primary' => $namedBinding]);
         $container    = $this->buildContainerWith($mainBinding);
 
         $named = $container->resolve(Resolution::for(ClassWithMethods::class)->named('primary')->liminal());
@@ -1032,7 +1039,7 @@ class ContainerTest extends TestCase
     public function resolveWithSharedResolutionDoesNotReturnLiminalInstance(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(ClassWithMethods::class, shared: true),
+            new Binding(ClassWithMethods::class),
         );
 
         $liminalInstance = $container->resolve(Resolution::for(ClassWithMethods::class)->liminal());
@@ -1053,7 +1060,7 @@ class ContainerTest extends TestCase
     #[Test]
     public function resolveViaAliasStoresInstanceUnderAbstractKey(): void
     {
-        $binding   = new Binding(AbstractInterface::class, concrete: ConcreteClass::class, shared: true);
+        $binding   = new Binding(AbstractInterface::class, concrete: ConcreteClass::class);
         $container = new Container(
             new ResolverCatalogue([], GenericResolver::class),
             new BindingCatalogue(
@@ -1077,7 +1084,7 @@ class ContainerTest extends TestCase
     public function resolveViaAliasTwiceReturnsSameInstance(): void
     {
         $container = $this->buildContainerWithAlias(
-            new Binding(AbstractInterface::class, concrete: ConcreteClass::class, shared: true),
+            new Binding(AbstractInterface::class, concrete: ConcreteClass::class),
             [ConcreteClass::class => AbstractInterface::class],
         );
 
@@ -1095,7 +1102,7 @@ class ContainerTest extends TestCase
     public function resolveAbstractThenAliasReturnsSameInstance(): void
     {
         $container = $this->buildContainerWithAlias(
-            new Binding(AbstractInterface::class, concrete: ConcreteClass::class, shared: true),
+            new Binding(AbstractInterface::class, concrete: ConcreteClass::class),
             [ConcreteClass::class => AbstractInterface::class],
         );
 
@@ -1113,7 +1120,7 @@ class ContainerTest extends TestCase
     public function resolveNotSharedBindingViaAliasReturnsNewInstanceEachTime(): void
     {
         $container = $this->buildContainerWithAlias(
-            new Binding(AbstractInterface::class, concrete: ConcreteClass::class, shared: false),
+            new Binding(AbstractInterface::class, concrete: ConcreteClass::class, lifetime: Lifetime::Transient),
             [ConcreteClass::class => AbstractInterface::class],
         );
 
@@ -1131,7 +1138,7 @@ class ContainerTest extends TestCase
     public function resolveLiminalViaAliasTwiceReturnsSameInstanceWhileAlive(): void
     {
         $container = $this->buildContainerWithAlias(
-            new Binding(AbstractInterface::class, concrete: ConcreteClass::class, shared: true),
+            new Binding(AbstractInterface::class, concrete: ConcreteClass::class),
             [ConcreteClass::class => AbstractInterface::class],
         );
 
@@ -1149,7 +1156,7 @@ class ContainerTest extends TestCase
     public function resolveAliasOfBindingWithNoConcreteConstructsTheAbstract(): void
     {
         $container = $this->buildContainerWithAlias(
-            new Binding(ConcreteClass::class, shared: true),
+            new Binding(ConcreteClass::class),
             [AbstractInterface::class => ConcreteClass::class],
         );
 
@@ -1160,13 +1167,14 @@ class ContainerTest extends TestCase
 
     /**
      * - An alias of an alias is replaced once, so the binding lookup finds nothing and the
-     *   class the first alias points to is constructed and shared under that class.
+     *   class the first alias points to is constructed. Having no binding, it is
+     *   'Transient', so each resolution constructs it anew.
      */
     #[Test]
-    public function resolveAliasOfAliasConstructsAndSharesTheFirstTarget(): void
+    public function resolveAliasOfAliasConstructsTheFirstTarget(): void
     {
         $container = $this->buildContainerWithAlias(
-            new Binding(ClassWithMethods::class, shared: true),
+            new Binding(ClassWithMethods::class),
             [
                 AbstractInterface::class => ConcreteClass::class,
                 ConcreteClass::class     => ClassWithMethods::class,
@@ -1177,7 +1185,7 @@ class ContainerTest extends TestCase
         $second = $container->resolve(Resolution::for(AbstractInterface::class));
 
         $this->assertInstanceOf(ConcreteClass::class, $first);
-        $this->assertSame($first, $second);
+        $this->assertNotSame($first, $second);
     }
 
     /**
@@ -1187,7 +1195,7 @@ class ContainerTest extends TestCase
     #[Test]
     public function resolveNamedViaAliasThenAbstractReturnsSameInstance(): void
     {
-        $named     = new Binding(AbstractInterface::class, concrete: ConcreteClass::class, shared: true);
+        $named     = new Binding(AbstractInterface::class, concrete: ConcreteClass::class);
         $container = $this->buildContainerWithAlias(
             new Binding(AbstractInterface::class, namedMap: ['primary' => $named]),
             [ConcreteClass::class => AbstractInterface::class],
@@ -1233,7 +1241,6 @@ class ContainerTest extends TestCase
 
                     return new ConcreteClass();
                 },
-                shared: true,
             ),
             [ConcreteClass::class => AbstractInterface::class],
         );
@@ -1330,8 +1337,8 @@ class ContainerTest extends TestCase
             new ResolverCatalogue([Liminal::class => GenericResolver::class], GenericResolver::class),
             new BindingCatalogue(
                 [
-                    ClassWithProperty::class          => new Binding(ClassWithProperty::class, shared: true),
-                    ClassWithLiminalDependency::class => new Binding(ClassWithLiminalDependency::class, shared: false),
+                    ClassWithProperty::class          => new Binding(ClassWithProperty::class),
+                    ClassWithLiminalDependency::class => new Binding(ClassWithLiminalDependency::class, lifetime: Lifetime::Transient),
                 ],
                 [],
                 [],
@@ -1672,7 +1679,7 @@ class ContainerTest extends TestCase
     public function resolveAbstractCarryingLiminalStoresInstanceWeakly(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(LiminalInterface::class, concrete: ConcreteClass::class, shared: true),
+            new Binding(LiminalInterface::class, concrete: ConcreteClass::class),
         );
 
         $instance = $container->resolve(Resolution::for(LiminalInterface::class));
@@ -2151,7 +2158,10 @@ class ContainerTest extends TestCase
     #[Test]
     public function resolveMutuallyDependentLazyClassesResolvesAndInitialisesOnAccess(): void
     {
-        $container = $this->buildContainer();
+        $container = $this->buildContainerWith(
+            new Binding(LazyCircularFirst::class),
+            new Binding(LazyCircularSecond::class),
+        );
 
         $first = $container->resolve(Resolution::for(LazyCircularFirst::class));
 
@@ -2243,13 +2253,17 @@ class ContainerTest extends TestCase
     }
 
     /**
-     * - A #[Ghost] parameter breaks a circular dependency, because the ghost's
-     *   constructor runs on first access, after the class requiring it is cached.
+     * - A #[Ghost] parameter breaks a circular dependency between two bound classes,
+     *   because the ghost's constructor runs on first access, after the class requiring
+     *   it is cached.
      */
     #[Test]
     public function resolveCircularDependencyThroughGhostParameterResolves(): void
     {
-        $container = $this->buildContainerWithGhostResolver();
+        $container = $this->buildContainerWithGhostResolver(
+            new Binding(GhostCircularFirst::class),
+            new Binding(GhostCircularSecond::class),
+        );
 
         $first = $container->resolve(Resolution::for(GhostCircularFirst::class));
 
@@ -2332,7 +2346,7 @@ class ContainerTest extends TestCase
     public function resolveSameClassForTwoParametersIsNotCircular(): void
     {
         $container = $this->buildContainerWith(
-            new Binding(ClassWithMethods::class, shared: false),
+            new Binding(ClassWithMethods::class, lifetime: Lifetime::Transient),
         );
 
         $result = $container->resolve(Resolution::for(ClassWithRepeatedDependency::class));
@@ -2465,7 +2479,7 @@ class ContainerTest extends TestCase
     #[Test]
     public function resolveWithSharedNamedBindingCachesInstance(): void
     {
-        $namedBinding = new Binding(ClassWithMethods::class, shared: true);
+        $namedBinding = new Binding(ClassWithMethods::class);
         $mainBinding  = new Binding(ClassWithMethods::class, namedMap: ['primary' => $namedBinding]);
         $container    = $this->buildContainerWith($mainBinding);
 
@@ -2484,8 +2498,8 @@ class ContainerTest extends TestCase
     public function resolveWithQualifiedResolutionDoesNotReturnNonQualifiedSharedInstance(): void
     {
         $qualifier   = new TestQualifier();
-        $qualBinding = new Binding(ClassWithMethods::class, shared: true);
-        $mainBinding = new Binding(ClassWithMethods::class, shared: true, qualifiedMap: [TestQualifier::class => $qualBinding]);
+        $qualBinding = new Binding(ClassWithMethods::class);
+        $mainBinding = new Binding(ClassWithMethods::class, qualifiedMap: [TestQualifier::class => $qualBinding]);
         $container   = $this->buildContainerWith($mainBinding);
 
         $shared    = $container->resolve(Resolution::for(ClassWithMethods::class));
@@ -2504,8 +2518,8 @@ class ContainerTest extends TestCase
     {
         $qualifier1  = new TestQualifier();
         $qualifier2  = new AnotherTestQualifier();
-        $q1Binding   = new Binding(ClassWithMethods::class, shared: true);
-        $q2Binding   = new Binding(ClassWithMethods::class, shared: true);
+        $q1Binding   = new Binding(ClassWithMethods::class);
+        $q2Binding   = new Binding(ClassWithMethods::class);
         $mainBinding = new Binding(ClassWithMethods::class, qualifiedMap: [
             TestQualifier::class        => $q1Binding,
             AnotherTestQualifier::class => $q2Binding,
@@ -2530,7 +2544,7 @@ class ContainerTest extends TestCase
     #[Test]
     public function resolveWithQualifiedResolutionCachesByQualifierClass(): void
     {
-        $tagBinding  = new Binding(ClassWithMethods::class, shared: true);
+        $tagBinding  = new Binding(ClassWithMethods::class);
         $mainBinding = new Binding(ClassWithMethods::class, qualifiedMap: [
             TaggedQualifier::class => $tagBinding,
         ]);
@@ -2592,11 +2606,16 @@ class ContainerTest extends TestCase
         );
     }
 
-    private function buildContainerWithGhostResolver(): Container
+    private function buildContainerWithGhostResolver(Binding ...$bindings): Container
     {
+        $map = [];
+        foreach ($bindings as $binding) {
+            $map[$binding->abstract] = $binding;
+        }
+
         return new Container(
             new ResolverCatalogue([Ghost::class => GhostResolver::class], GenericResolver::class),
-            new BindingCatalogue([], [], []),
+            new BindingCatalogue($map, [], []),
         );
     }
 }

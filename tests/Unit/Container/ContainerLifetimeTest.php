@@ -1,0 +1,475 @@
+<?php
+declare(strict_types=1);
+
+namespace Tests\Unit\Container;
+
+use Engine\Container\Bindings\Binding;
+use Engine\Container\Bindings\BindingCatalogue;
+use Engine\Container\Container;
+use Engine\Container\Exceptions\DisposalException;
+use Engine\Container\Exceptions\LifetimeException;
+use Engine\Container\Resolution;
+use Engine\Container\Resolvers\GenericResolver;
+use Engine\Container\Resolvers\ResolverCatalogue;
+use Engine\Support\Lifetime;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use ReflectionClass;
+use RuntimeException;
+use Tests\Unit\Container\Fixtures\BothLifetimesClass;
+use Tests\Unit\Container\Fixtures\ClassWithMethods;
+use Tests\Unit\Container\Fixtures\DisposableCycleClass;
+use Tests\Unit\Container\Fixtures\DisposableCycleParent;
+use Tests\Unit\Container\Fixtures\DisposableProcessClass;
+use Tests\Unit\Container\Fixtures\DisposableTransientClass;
+use Tests\Unit\Container\Fixtures\DisposalLog;
+use Tests\Unit\Container\Fixtures\LazyCycleClass;
+use Tests\Unit\Container\Fixtures\PerCycleClass;
+use Tests\Unit\Container\Fixtures\PerCycleInterface;
+use Tests\Unit\Container\Fixtures\PerProcessClass;
+use Tests\Unit\Container\Fixtures\PerProcessImplementation;
+use Tests\Unit\Container\Fixtures\ThrowingDisposableCycleClass;
+use WeakReference;
+
+#[Group('unit'), Group('container'), Group('lifetimes')]
+class ContainerLifetimeTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        DisposalLog::$entries = [];
+    }
+
+    // -------------------------------------------------------------------------
+    // Lifetimes
+    // -------------------------------------------------------------------------
+
+    /**
+     * - A 'Process' instance is resolved once and held across cycles.
+     */
+    #[Test]
+    public function processInstanceIsTheSameAcrossTwoCycles(): void
+    {
+        $container = $this->buildContainer();
+
+        $container->openCycle();
+        $first = $container->resolve(Resolution::for(PerProcessClass::class));
+        $container->closeCycle();
+
+        $container->openCycle();
+        $second = $container->resolve(Resolution::for(PerProcessClass::class));
+        $container->closeCycle();
+
+        $this->assertSame($first, $second);
+    }
+
+    /**
+     * - A 'Cycle' instance is the same within a cycle, and each cycle resolves its own.
+     */
+    #[Test]
+    public function cycleInstanceIsTheSameWithinACycleAndDistinctAcrossCycles(): void
+    {
+        $container = $this->buildContainer();
+
+        $container->openCycle();
+        $first      = $container->resolve(Resolution::for(PerCycleClass::class));
+        $firstAgain = $container->resolve(Resolution::for(PerCycleClass::class));
+        $container->closeCycle();
+
+        $container->openCycle();
+        $second = $container->resolve(Resolution::for(PerCycleClass::class));
+        $container->closeCycle();
+
+        $this->assertSame($first, $firstAgain);
+        $this->assertNotSame($first, $second);
+    }
+
+    /**
+     * - A lifetime declared on a binding overrides the class attribute, so a 'PerCycle'
+     *   class bound as 'Process' resolves outside a cycle and is held across cycles.
+     */
+    #[Test]
+    public function bindingLifetimeOverridesClassAttribute(): void
+    {
+        $container = $this->buildContainer(
+            new Binding(PerCycleClass::class, lifetime: Lifetime::Process),
+        );
+
+        $first = $container->resolve(Resolution::for(PerCycleClass::class));
+
+        $container->openCycle();
+        $second = $container->resolve(Resolution::for(PerCycleClass::class));
+        $container->closeCycle();
+
+        $this->assertSame($first, $second);
+    }
+
+    /**
+     * - A binding's declared lifetime also overrides an abstract and concrete class that
+     *   declare different lifetimes, so they do not throw.
+     */
+    #[Test]
+    public function bindingLifetimeAllowsAbstractAndConcreteToDisagree(): void
+    {
+        $container = $this->buildContainer(
+            new Binding(PerCycleInterface::class, concrete: PerProcessImplementation::class, lifetime: Lifetime::Transient),
+        );
+
+        $first  = $container->resolve(Resolution::for(PerCycleInterface::class));
+        $second = $container->resolve(Resolution::for(PerCycleInterface::class));
+
+        $this->assertNotSame($first, $second);
+    }
+
+    /**
+     * - An abstract and its concrete class declaring different lifetimes throw.
+     */
+    #[Test]
+    public function abstractAndConcreteDeclaringDifferentLifetimesThrow(): void
+    {
+        $container = $this->buildContainer(
+            new Binding(PerCycleInterface::class, concrete: PerProcessImplementation::class),
+        );
+
+        $this->expectException(LifetimeException::class);
+        $this->expectExceptionMessage(sprintf(
+            'The class "%s" declares the "Cycle" lifetime, but its concrete class "%s" declares "Process"',
+            PerCycleInterface::class,
+            PerProcessImplementation::class,
+        ));
+
+        $container->resolve(Resolution::for(PerCycleInterface::class));
+    }
+
+    /**
+     * - A class carrying both lifetime attributes throws.
+     */
+    #[Test]
+    public function classCarryingBothLifetimeAttributesThrows(): void
+    {
+        $container = $this->buildContainer();
+
+        $this->expectException(LifetimeException::class);
+        $this->expectExceptionMessage(sprintf(
+            'The class "%s" cannot declare both the "Process" and "Cycle" lifetimes',
+            BothLifetimesClass::class,
+        ));
+
+        $container->resolve(Resolution::for(BothLifetimesClass::class));
+    }
+
+    // -------------------------------------------------------------------------
+    // Liminality
+    // -------------------------------------------------------------------------
+
+    /**
+     * - A liminal resolution of a class with no binding would be 'Transient', so is
+     *   held weakly as 'Process': the same while alive, and collected once released.
+     */
+    #[Test]
+    public function liminalClassWithNoBindingIsHeldWeakly(): void
+    {
+        $container = $this->buildContainer();
+
+        $first  = $container->resolve(Resolution::for(ClassWithMethods::class)->liminal());
+        $second = $container->resolve(Resolution::for(ClassWithMethods::class)->liminal());
+
+        $this->assertSame($first, $second);
+
+        $weak = WeakReference::create($first);
+        unset($first, $second);
+        gc_collect_cycles();
+
+        $this->assertNull($weak->get());
+    }
+
+    /**
+     * - A liminal resolution of a 'Cycle' class stays 'Cycle': it needs a cycle open,
+     *   and each cycle resolves its own instance.
+     */
+    #[Test]
+    public function liminalCycleResolutionStaysCycle(): void
+    {
+        $container = $this->buildContainer();
+
+        $container->openCycle();
+        $first = $container->resolve(Resolution::for(PerCycleClass::class)->liminal());
+        $container->closeCycle();
+
+        $container->openCycle();
+        $second = $container->resolve(Resolution::for(PerCycleClass::class)->liminal());
+        $container->closeCycle();
+
+        $this->assertNotSame($first, $second);
+
+        $this->expectException(LifetimeException::class);
+
+        $container->resolve(Resolution::for(PerCycleClass::class)->liminal());
+    }
+
+    // -------------------------------------------------------------------------
+    // Cycles
+    // -------------------------------------------------------------------------
+
+    /**
+     * - Opening and closing a cycle is reported by inCycle().
+     */
+    #[Test]
+    public function inCycleReportsWhetherACycleIsOpen(): void
+    {
+        $container = $this->buildContainer();
+
+        $this->assertFalse($container->inCycle());
+
+        $container->openCycle();
+
+        $this->assertTrue($container->inCycle());
+
+        $container->closeCycle();
+
+        $this->assertFalse($container->inCycle());
+    }
+
+    /**
+     * - Resolving a 'Cycle' lifetime with no cycle open throws.
+     */
+    #[Test]
+    public function resolvingCycleLifetimeWithNoCycleOpenThrows(): void
+    {
+        $container = $this->buildContainer();
+
+        $this->expectException(LifetimeException::class);
+        $this->expectExceptionMessage(sprintf(
+            'Cannot resolve "%s" with the "Cycle" lifetime when no cycle is open',
+            PerCycleClass::class,
+        ));
+
+        $container->resolve(Resolution::for(PerCycleClass::class));
+    }
+
+    /**
+     * - A lazy resolution of a 'Cycle' lifetime with no cycle open throws when it is
+     *   requested, before any proxy is made.
+     */
+    #[Test]
+    public function lazyCycleResolutionWithNoCycleOpenThrowsWhenRequested(): void
+    {
+        $container = $this->buildContainer();
+
+        $this->expectException(LifetimeException::class);
+
+        $container->resolve(Resolution::for(LazyCycleClass::class));
+    }
+
+    /**
+     * - A lazy proxy of a 'Cycle' lifetime throws when it is first used with no cycle
+     *   open.
+     */
+    #[Test]
+    public function lazyCycleProxyThrowsWhenFirstUsedWithNoCycleOpen(): void
+    {
+        $container = $this->buildContainer();
+
+        $container->openCycle();
+        $proxy = $container->resolve(Resolution::for(LazyCycleClass::class));
+        $container->closeCycle();
+
+        $this->assertTrue(new ReflectionClass(LazyCycleClass::class)->isUninitializedLazyObject($proxy));
+
+        $this->expectException(LifetimeException::class);
+
+        $proxy->value;
+    }
+
+    /**
+     * - Opening a cycle while one is open throws, since cycles do not nest.
+     */
+    #[Test]
+    public function openingACycleWhileOneIsOpenThrows(): void
+    {
+        $container = $this->buildContainer();
+        $container->openCycle();
+
+        $this->expectException(LifetimeException::class);
+        $this->expectExceptionMessage('Cannot open a cycle while one is already open');
+
+        $container->openCycle();
+    }
+
+    /**
+     * - Closing a cycle with none open throws.
+     */
+    #[Test]
+    public function closingACycleWithNoneOpenThrows(): void
+    {
+        $container = $this->buildContainer();
+
+        $this->expectException(LifetimeException::class);
+        $this->expectExceptionMessage('Cannot close a cycle when none is open');
+
+        $container->closeCycle();
+    }
+
+    /**
+     * - Resolving a 'Cycle' lifetime during disposal throws, so the failure is carried
+     *   by the disposal exception.
+     */
+    #[Test]
+    public function resolvingCycleLifetimeDuringDisposalThrows(): void
+    {
+        $container = null;
+        $container = $this->buildContainer(
+            new Binding(
+                ClassWithMethods::class,
+                lifetime: Lifetime::Cycle,
+                disposer: static function () use (&$container): void {
+                    $container->resolve(Resolution::for(PerCycleClass::class));
+                },
+            ),
+        );
+
+        $container->openCycle();
+        $container->resolve(Resolution::for(ClassWithMethods::class));
+
+        try {
+            $container->closeCycle();
+            $this->fail('Closing the cycle should have thrown.');
+        } catch (DisposalException $e) {
+            $this->assertInstanceOf(LifetimeException::class, $e->failures[0]);
+            $this->assertSame(
+                sprintf('Cannot resolve "%s" with the "Cycle" lifetime while the cycle is closing', PerCycleClass::class),
+                $e->failures[0]->getMessage(),
+            );
+        }
+
+        $this->assertFalse($container->inCycle());
+    }
+
+    // -------------------------------------------------------------------------
+    // Disposal
+    // -------------------------------------------------------------------------
+
+    /**
+     * - Disposal runs from the last constructed 'Cycle' instance to the first, so an
+     *   instance is disposed of before the dependencies it resolved eagerly, and
+     *   'Process' and 'Transient' instances are skipped.
+     */
+    #[Test]
+    public function disposalRunsFromLastConstructedToFirstAndSkipsOtherLifetimes(): void
+    {
+        $container = $this->buildContainer();
+
+        $container->openCycle();
+        $container->resolve(Resolution::for(DisposableProcessClass::class));
+        $container->resolve(Resolution::for(DisposableCycleParent::class));
+        $container->resolve(Resolution::for(DisposableTransientClass::class));
+        $container->closeCycle();
+
+        $this->assertSame(
+            [DisposableCycleParent::class, DisposableCycleClass::class],
+            DisposalLog::$entries,
+        );
+    }
+
+    /**
+     * - A cached 'Cycle' instance is disposed of once, however often it is resolved.
+     */
+    #[Test]
+    public function cachedCycleInstanceIsDisposedOfOnce(): void
+    {
+        $container = $this->buildContainer();
+
+        $container->openCycle();
+        $container->resolve(Resolution::for(DisposableCycleClass::class));
+        $container->resolve(Resolution::for(DisposableCycleClass::class));
+        $container->closeCycle();
+
+        $this->assertSame([DisposableCycleClass::class], DisposalLog::$entries);
+    }
+
+    /**
+     * - A binding's disposal callback is used instead of dispose().
+     */
+    #[Test]
+    public function bindingCallbackIsUsedInsteadOfDispose(): void
+    {
+        $container = $this->buildContainer(
+            new Binding(
+                DisposableCycleClass::class,
+                lifetime: Lifetime::Cycle,
+                disposer: static function (DisposableCycleClass $instance): void {
+                    DisposalLog::$entries[] = 'callback';
+                },
+            ),
+        );
+
+        $container->openCycle();
+        $container->resolve(Resolution::for(DisposableCycleClass::class));
+        $container->closeCycle();
+
+        $this->assertSame(['callback'], DisposalLog::$entries);
+    }
+
+    /**
+     * - Every disposal runs when one throws, the cycle still closes, and the disposal
+     *   exception carries every failure.
+     */
+    #[Test]
+    public function everyDisposalRunsWhenOneThrows(): void
+    {
+        $container = $this->buildContainer(
+            new Binding(
+                PerCycleClass::class,
+                lifetime: Lifetime::Cycle,
+                disposer: static function (): void {
+                    throw new RuntimeException('Callback failed');
+                },
+            ),
+        );
+
+        $container->openCycle();
+        $container->resolve(Resolution::for(ThrowingDisposableCycleClass::class));
+        $instance = $container->resolve(Resolution::for(DisposableCycleClass::class));
+        $container->resolve(Resolution::for(PerCycleClass::class));
+
+        try {
+            $container->closeCycle();
+            $this->fail('Closing the cycle should have thrown.');
+        } catch (DisposalException $e) {
+            $this->assertSame(
+                ['Callback failed', 'Disposal failed'],
+                array_map(static fn ($failure) => $failure->getMessage(), $e->failures),
+            );
+            $this->assertSame($e->failures[0], $e->getPrevious());
+        }
+
+        $this->assertSame([DisposableCycleClass::class], DisposalLog::$entries);
+        $this->assertFalse($container->inCycle());
+
+        // The cycle cache was still replaced, so the next cycle resolves its own.
+        $container->openCycle();
+
+        $this->assertNotSame($instance, $container->resolve(Resolution::for(DisposableCycleClass::class)));
+    }
+
+    private function buildContainer(Binding ...$bindings): Container
+    {
+        return $this->buildContainerWithResolvers([], ...$bindings);
+    }
+
+    /**
+     * @param array<class-string<\Engine\Container\Contracts\Resolvable>, class-string<\Engine\Container\Contracts\Resolver<*>>> $resolvers
+     */
+    private function buildContainerWithResolvers(array $resolvers, Binding ...$bindings): Container
+    {
+        $map = [];
+        foreach ($bindings as $binding) {
+            $map[$binding->abstract] = $binding;
+        }
+
+        return new Container(
+            new ResolverCatalogue($resolvers, GenericResolver::class),
+            new BindingCatalogue($map, [], []),
+        );
+    }
+}

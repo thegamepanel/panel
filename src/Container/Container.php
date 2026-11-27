@@ -3,23 +3,30 @@ declare(strict_types=1);
 
 namespace Engine\Container;
 
+use Closure;
 use Engine\Container\Attributes\Lazy;
 use Engine\Container\Attributes\Liminal;
 use Engine\Container\Attributes\Named;
 use Engine\Container\Attributes\NoResolution;
+use Engine\Container\Attributes\PerCycle;
+use Engine\Container\Attributes\PerProcess;
 use Engine\Container\Bindings\Binding;
 use Engine\Container\Bindings\BindingCatalogue;
+use Engine\Container\Contracts\Disposable;
 use Engine\Container\Contracts\Qualifier;
 use Engine\Container\Contracts\Resolvable;
 use Engine\Container\Contracts\Resolver;
 use Engine\Container\Exceptions\BindingNotFoundException;
 use Engine\Container\Exceptions\CircularDependencyException;
 use Engine\Container\Exceptions\DependencyResolutionException;
+use Engine\Container\Exceptions\DisposalException;
 use Engine\Container\Exceptions\InvalidInvocationException;
+use Engine\Container\Exceptions\LifetimeException;
 use Engine\Container\Exceptions\MethodCallException;
 use Engine\Container\Exceptions\NotInstantiableException;
 use Engine\Container\Exceptions\UnresolvableClassException;
 use Engine\Container\Resolvers\ResolverCatalogue;
+use Engine\Support\Lifetime;
 use ReflectionException;
 use ReflectionFunctionAbstract;
 use ReflectionIntersectionType;
@@ -48,6 +55,29 @@ final class Container
     private InstanceCache $liminalInstances;
 
     /**
+     * @var InstanceCache<false>
+     */
+    private InstanceCache $cycleInstances;
+
+    /**
+     * @var bool
+     */
+    private bool $cycleOpen = false;
+
+    /**
+     * @var bool
+     */
+    private bool $cycleClosing = false;
+
+    /**
+     * The disposals for the open cycle, in the order their instances were
+     * constructed.
+     *
+     * @var list<Closure(): mixed>
+     */
+    private array $disposals = [];
+
+    /**
      * @var list<array{0: class-string, 1: string|null, 2: class-string|null}>
      */
     private array $resolving = [];
@@ -69,6 +99,7 @@ final class Container
         $this->bindings            = $bindings;
         $this->instances           = InstanceCache::strong();
         $this->liminalInstances    = InstanceCache::weak();
+        $this->cycleInstances      = InstanceCache::strong();
         $this->classAttributeCache = new ClassAttributeCache();
     }
 
@@ -98,8 +129,16 @@ final class Container
         // attributes.
         $liminal = $this->isLiminal($resolution, $binding, $class);
 
+        // Decide the lifetime from the binding, the class attributes, and
+        // the default, once liminality is known.
+        $lifetime = $this->lifetimeFor($binding, $class, $liminal);
+
+        // A 'Cycle' lifetime can only be resolved within a cycle, which also
+        // covers a lazy proxy, since it resolves through here when first used.
+        $this->guardCycle($lifetime, $class);
+
         // If it has already been resolved, return it.
-        $instance = $this->getResolved($resolution, $class, $liminal);
+        $instance = $this->getResolved($resolution, $class, $liminal, $lifetime);
 
         if ($instance !== null) {
             return $instance;
@@ -130,7 +169,7 @@ final class Container
         }
 
         // Otherwise, it's resolved fresh.
-        return $this->resolveFresh($resolution, $class, $binding, $liminal);
+        return $this->resolveFresh($resolution, $class, $binding, $liminal, $lifetime);
     }
 
     /**
@@ -206,8 +245,71 @@ final class Container
     }
 
     /**
+     * Open a cycle, throwing when one is already open.
+     *
+     * @throws LifetimeException
+     */
+    public function openCycle(): void
+    {
+        if ($this->cycleOpen) {
+            throw LifetimeException::cycleAlreadyOpen();
+        }
+
+        $this->cycleOpen = true;
+    }
+
+    /**
+     * Close the open cycle, disposing of its instances from the last
+     * constructed to the first, then discarding them, throwing when none is
+     * open.
+     *
+     * @throws LifetimeException
+     * @throws DisposalException
+     */
+    public function closeCycle(): void
+    {
+        if ($this->cycleOpen === false) {
+            throw LifetimeException::noCycleOpen();
+        }
+
+        // While closing, resolving a 'Cycle' lifetime throws.
+        $this->cycleClosing = true;
+        $failures           = [];
+
+        // Every disposal runs, even when one throws.
+        foreach (array_reverse($this->disposals) as $disposal) {
+            try {
+                $disposal();
+            } catch (Throwable $e) {
+                $failures[] = $e;
+            }
+        }
+
+        // The instances are discarded as one by replacing the cache, rather
+        // than removing them one by one.
+        $this->cycleInstances = InstanceCache::strong();
+        $this->disposals      = [];
+        $this->cycleClosing   = false;
+        $this->cycleOpen      = false;
+
+        if ($failures !== []) {
+            throw DisposalException::make($failures);
+        }
+    }
+
+    /**
+     * Check whether a cycle is open.
+     *
+     * @return bool
+     */
+    public function inCycle(): bool
+    {
+        return $this->cycleOpen;
+    }
+
+    /**
      * Resolve a new instance, tracking it on the resolution stack while it is
-     * built, and caching it if it's shared.
+     * built, and caching it in the cache for its lifetime.
      *
      * @template TClass of object
      *
@@ -215,11 +317,17 @@ final class Container
      * @param class-string<TClass> $class
      * @param Binding<TClass>|null $binding
      * @param bool                 $liminal
+     * @param Lifetime             $lifetime
      *
      * @return TClass
      */
-    private function resolveFresh(Resolution $resolution, string $class, ?Binding $binding, bool $liminal): object
-    {
+    private function resolveFresh(
+        Resolution $resolution,
+        string     $class,
+        ?Binding   $binding,
+        bool       $liminal,
+        Lifetime   $lifetime,
+    ): object {
         // Before we resolve the class, we need to add it to the resolving stack,
         // so that we can detect circular dependencies.
         $this->enterResolutionStack($class, $resolution);
@@ -227,13 +335,12 @@ final class Container
         try {
             $instance = $this->build($class, $binding);
 
-            // If it's shared, we need to store it and return it.
-            if ($binding->shared ?? true) {
-                return $this->storeResolved($resolution, $instance, $liminal, $class);
-            }
+            // Its dependencies were constructed before it, so it's tracked
+            // after them, and disposed of before them.
+            $this->trackDisposal($instance, $binding, $lifetime);
 
-            // Otherwise, we just return the instance.
-            return $instance;
+            // Store it in the cache for its lifetime, if there is one.
+            return $this->storeResolved($resolution, $instance, $liminal, $lifetime, $class);
         } finally {
             // Once everything has been done, we need to remove the class from
             // the resolving stack, so that it can be resolved again in the
@@ -278,6 +385,142 @@ final class Container
         return $resolution->isLiminal()
                || ($binding->liminal ?? false)
                || $this->hasClassAttribute(Liminal::class, $class, $binding?->concrete);
+    }
+
+    /**
+     * Decide the lifetime of a resolution: the one its binding declares,
+     * otherwise the one its class or concrete class declares, otherwise
+     * 'Process' with a binding and 'Transient' without, with a liminal
+     * 'Transient' resolution made 'Process'.
+     *
+     * @template TClass of object
+     *
+     * @param Binding<TClass>|null $binding
+     * @param class-string<TClass> $class
+     * @param bool                 $liminal
+     *
+     * @return Lifetime
+     *
+     * @throws LifetimeException
+     */
+    private function lifetimeFor(?Binding $binding, string $class, bool $liminal): Lifetime
+    {
+        $lifetime = $binding->lifetime
+                    ?? $this->declaredLifetime($class, $binding?->concrete)
+                    ?? ($binding !== null ? Lifetime::Process : Lifetime::Transient);
+
+        // A liminal instance is held weakly, which only the 'Process'
+        // lifetime has a cache for.
+        if ($liminal && $lifetime === Lifetime::Transient) {
+            return Lifetime::Process;
+        }
+
+        return $lifetime;
+    }
+
+    /**
+     * Throw when a 'Cycle' lifetime is resolved with no cycle open, or while
+     * the cycle is closing.
+     *
+     * @param Lifetime     $lifetime
+     * @param class-string $class
+     *
+     * @throws LifetimeException
+     */
+    private function guardCycle(Lifetime $lifetime, string $class): void
+    {
+        if ($lifetime !== Lifetime::Cycle) {
+            return;
+        }
+
+        if ($this->cycleOpen === false) {
+            throw LifetimeException::noCycleToResolve($class);
+        }
+
+        if ($this->cycleClosing) {
+            throw LifetimeException::cycleClosing($class);
+        }
+    }
+
+    /**
+     * Add a newly constructed instance to the disposal list, if it's a
+     * 'Cycle' instance that's disposable or whose binding declares a
+     * disposal callback.
+     *
+     * @template TClass of object
+     *
+     * @param TClass               $instance
+     * @param Binding<TClass>|null $binding
+     * @param Lifetime             $lifetime
+     */
+    private function trackDisposal(object $instance, ?Binding $binding, Lifetime $lifetime): void
+    {
+        if ($lifetime !== Lifetime::Cycle || $this->cycleOpen === false) {
+            return;
+        }
+
+        // A binding's callback is used instead of dispose().
+        $disposer = $binding?->disposer;
+
+        if ($disposer !== null) {
+            $this->disposals[] = static fn () => $disposer($instance);
+        } else if ($instance instanceof Disposable) {
+            $this->disposals[] = $instance->dispose(...);
+        }
+    }
+
+    /**
+     * Get the lifetime declared by a class or its concrete class, throwing
+     * when the two declare different lifetimes.
+     *
+     * @param class-string      $class
+     * @param class-string|null $concrete
+     *
+     * @return Lifetime|null
+     *
+     * @throws LifetimeException
+     */
+    private function declaredLifetime(string $class, ?string $concrete): ?Lifetime
+    {
+        $lifetime = $this->classLifetime($class);
+
+        if ($concrete === null || $concrete === $class) {
+            return $lifetime;
+        }
+
+        $concreteLifetime = $this->classLifetime($concrete);
+
+        if ($lifetime !== null && $concreteLifetime !== null && $lifetime !== $concreteLifetime) {
+            throw LifetimeException::differentLifetimes($class, $lifetime, $concrete, $concreteLifetime);
+        }
+
+        return $lifetime ?? $concreteLifetime;
+    }
+
+    /**
+     * Get the lifetime a single class declares, throwing when it carries
+     * both lifetime attributes.
+     *
+     * @param class-string $class
+     *
+     * @return Lifetime|null
+     *
+     * @throws LifetimeException
+     */
+    private function classLifetime(string $class): ?Lifetime
+    {
+        $process = $this->classAttributeCache->has($class, PerProcess::class);
+        $cycle   = $this->classAttributeCache->has($class, PerCycle::class);
+
+        if ($process && $cycle) {
+            throw LifetimeException::bothAttributes($class);
+        }
+
+        return match (true) {
+            $process => Lifetime::Process,
+            $cycle   => Lifetime::Cycle,
+            default  => null,
+        };
     }
 
     /**
@@ -402,12 +645,18 @@ final class Container
      * @param Resolution<TClass>   $resolution
      * @param class-string<TClass> $class
      * @param bool                 $liminal
+     * @param Lifetime             $lifetime
      *
      * @return TClass|null
      */
-    private function getResolved(Resolution $resolution, string $class, bool $liminal): ?object
+    private function getResolved(Resolution $resolution, string $class, bool $liminal, Lifetime $lifetime): ?object
     {
-        $instances = $liminal ? $this->liminalInstances : $this->instances;
+        $instances = $this->cacheFor($liminal, $lifetime);
+
+        // A transient resolution is never cached, so never resolved before.
+        if ($instances === null) {
+            return null;
+        }
 
         if ($resolution->isNamed()) {
             /** @var TClass|null */
@@ -420,6 +669,25 @@ final class Container
 
         /** @var TClass|null */
         return $instances->get($class);
+    }
+
+    /**
+     * Select the cache for a resolution's liminality and lifetime: none for
+     * 'Transient', the cycle cache for 'Cycle', and the weak or strong cache
+     * for 'Process', depending on whether it's liminal.
+     *
+     * @param bool     $liminal
+     * @param Lifetime $lifetime
+     *
+     * @return InstanceCache<false>|InstanceCache<true>|null
+     */
+    private function cacheFor(bool $liminal, Lifetime $lifetime): ?InstanceCache
+    {
+        return match ($lifetime) {
+            Lifetime::Transient => null,
+            Lifetime::Cycle     => $this->cycleInstances,
+            Lifetime::Process   => $liminal ? $this->liminalInstances : $this->instances,
+        };
     }
 
     /**
@@ -449,20 +717,32 @@ final class Container
     }
 
     /**
-     * Store a resolved instance and return it.
+     * Store a resolved instance in the cache for its lifetime, if there is
+     * one, and return it.
      *
      * @template TClass of object
      *
      * @param Resolution<TClass>   $resolution
      * @param TClass               $instance
      * @param bool                 $liminal
+     * @param Lifetime             $lifetime
      * @param class-string<TClass> $class
      *
      * @return TClass
      */
-    private function storeResolved(Resolution $resolution, object $instance, bool $liminal, string $class): object
-    {
-        $instances = $liminal ? $this->liminalInstances : $this->instances;
+    private function storeResolved(
+        Resolution $resolution,
+        object     $instance,
+        bool       $liminal,
+        Lifetime   $lifetime,
+        string     $class,
+    ): object {
+        $instances = $this->cacheFor($liminal, $lifetime);
+
+        // A transient resolution is never cached.
+        if ($instances === null) {
+            return $instance;
+        }
 
         if ($resolution->isNamed()) {
             $instances->put($class, $instance, name: $resolution->name);

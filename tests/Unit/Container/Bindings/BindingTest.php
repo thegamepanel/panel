@@ -5,19 +5,23 @@ namespace Tests\Unit\Container\Bindings;
 
 use Engine\Container\Bindings\Binding;
 use Engine\Container\Bindings\BindingBuilder;
+use Engine\Container\Exceptions\LifetimeException;
+use Engine\Support\Lifetime;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Tests\Unit\Container\Fixtures\ClassWithMethods;
 use Tests\Unit\Container\Fixtures\ConcreteClass;
+use Tests\Unit\Container\Fixtures\PerCycleClass;
 use Tests\Unit\Container\Fixtures\TestQualifier;
 
 #[Group('unit'), Group('container'), Group('bindings')]
 class BindingTest extends TestCase
 {
     /**
-     * - A bare binding defaults to shared, eager, non-liminal, with no concrete,
-     *   instance, factory, aliases, named children or qualified children.
+     * - A bare binding defaults to eager and non-liminal, with no lifetime,
+     *   disposer, concrete, instance, factory, aliases, named children or
+     *   qualified children.
      */
     #[Test]
     public function constructorSetsDefaultsCorrectly(): void
@@ -33,7 +37,8 @@ class BindingTest extends TestCase
         $this->assertEmpty($binding->qualifiedMap);
         $this->assertFalse($binding->liminal, 'Bindings should not be liminal by default.');
         $this->assertFalse($binding->lazily, 'Bindings should be eager by default.');
-        $this->assertTrue($binding->shared, 'Bindings should be shared by default.');
+        $this->assertNull($binding->lifetime, 'Bindings should declare no lifetime by default.');
+        $this->assertNull($binding->disposer);
     }
 
     /**
@@ -189,15 +194,95 @@ class BindingTest extends TestCase
     }
 
     /**
-     * - The shared flag is preserved when building from a builder, so a non-shared
-     *   binding produces a new instance on each resolution.
+     * - The declared lifetime and disposal callback are transferred when
+     *   building from a builder.
      */
     #[Test]
-    public function fromBuilderTransfersSharedFlag(): void
+    public function fromBuilderTransfersLifetimeAndDisposer(): void
     {
-        $builder = new BindingBuilder('my-scope', ClassWithMethods::class)->notShared();
+        $disposer = static fn (ClassWithMethods $instance) => null;
+        $builder  = new BindingBuilder('my-scope', ClassWithMethods::class)
+            ->lifetime(Lifetime::Cycle)
+            ->disposeUsing($disposer)
+        ;
 
-        $this->assertFalse(Binding::from($builder)->shared);
+        $binding = Binding::from($builder);
+
+        $this->assertSame(Lifetime::Cycle, $binding->lifetime);
+        $this->assertSame($disposer, $binding->disposer);
+    }
+
+    /**
+     * - A binding that declares no lifetime is built with none, leaving the
+     *   class attributes and the default to decide it.
+     */
+    #[Test]
+    public function fromBuilderLeavesUndeclaredLifetimeNull(): void
+    {
+        $builder = new BindingBuilder('my-scope', ClassWithMethods::class);
+
+        $this->assertNull(Binding::from($builder)->lifetime);
+    }
+
+    /**
+     * - A binding holding an instance is always 'Process', since its instance is
+     *   the result of every resolution.
+     */
+    #[Test]
+    public function fromBuilderWithInstanceDeclaresProcess(): void
+    {
+        $builder = new BindingBuilder('my-scope', ClassWithMethods::class)->to(new ClassWithMethods());
+
+        $this->assertSame(Lifetime::Process, Binding::from($builder)->lifetime);
+    }
+
+    /**
+     * - A binding holding an instance that declares 'Cycle' or 'Transient' throws
+     *   when built, whichever order the builder's methods were called in.
+     */
+    #[Test]
+    public function fromBuilderWithInstanceAndCycleLifetimeThrows(): void
+    {
+        $builder = new BindingBuilder('my-scope', ClassWithMethods::class)
+            ->lifetime(Lifetime::Cycle)
+            ->to(new ClassWithMethods())
+        ;
+
+        $this->expectException(LifetimeException::class);
+
+        Binding::from($builder);
+    }
+
+    /**
+     * - The same applies to 'Transient', declared after the instance.
+     */
+    #[Test]
+    public function fromBuilderWithInstanceAndTransientLifetimeThrows(): void
+    {
+        $builder = new BindingBuilder('my-scope', ClassWithMethods::class)
+            ->to(new ClassWithMethods())
+            ->transient()
+        ;
+
+        $this->expectException(LifetimeException::class);
+
+        Binding::from($builder);
+    }
+
+    /**
+     * - A disposal callback on a binding that doesn't itself declare 'Cycle'
+     *   throws when built, even where the class carries the cycle attribute.
+     */
+    #[Test]
+    public function fromBuilderWithDisposerWithoutCycleThrows(): void
+    {
+        $builder = new BindingBuilder('my-scope', PerCycleClass::class)
+            ->disposeUsing(static fn (object $instance) => null)
+        ;
+
+        $this->expectException(LifetimeException::class);
+
+        Binding::from($builder);
     }
 
     /**

@@ -5,6 +5,8 @@ namespace Engine\Container\Bindings;
 
 use Closure;
 use Engine\Container\Contracts\Qualifier;
+use Engine\Container\Exceptions\LifetimeException;
+use Engine\Support\Lifetime;
 
 /**
  * Binding
@@ -34,6 +36,23 @@ final readonly class Binding
     ): self {
         $concrete = $builder->concrete;
         $aliases  = $builder->aliases;
+        $lifetime = $builder->lifetime;
+
+        // A binding holding an instance has that instance as the result of
+        // every resolution, so it can only be 'Process'.
+        if ($builder->instance !== null) {
+            if ($lifetime !== null && $lifetime !== Lifetime::Process) {
+                throw LifetimeException::instanceBinding($builder->abstract, $lifetime);
+            }
+
+            $lifetime = Lifetime::Process;
+        }
+
+        // Only 'Cycle' instances are disposed of, so a disposal callback is
+        // only valid on a binding that declares that lifetime itself.
+        if ($builder->disposer !== null && $lifetime !== Lifetime::Cycle) {
+            throw LifetimeException::disposerWithoutCycle($builder->abstract);
+        }
 
         if ($builder->concrete) {
             /**
@@ -54,7 +73,8 @@ final readonly class Binding
             $qualifiedBindings,
             $builder->liminal,
             $builder->lazily,
-            $builder->shared,
+            $lifetime,
+            $builder->disposer,
         );
     }
 
@@ -122,11 +142,18 @@ final readonly class Binding
     public bool $lazily;
 
     /**
-     * Flag indicating whether this binding should be shared.
+     * The lifetime declared for this binding, or null if none is declared.
      *
-     * @var bool
+     * @var Lifetime|null
      */
-    public bool $shared;
+    public ?Lifetime $lifetime;
+
+    /**
+     * The callback used to dispose of an instance of this binding.
+     *
+     * @var (Closure(TAbstract): mixed)|null
+     */
+    public ?Closure $disposer;
 
     /**
      * @param class-string<TAbstract>                         $abstract
@@ -138,7 +165,8 @@ final readonly class Binding
      * @param array<class-string<Qualifier>, self<TAbstract>> $qualifiedMap
      * @param bool                                            $liminal
      * @param bool                                            $lazily
-     * @param bool                                            $shared
+     * @param Lifetime|null                                   $lifetime
+     * @param (Closure(TAbstract): mixed)|null                $disposer
      */
     public function __construct(
         string   $abstract,
@@ -150,7 +178,8 @@ final readonly class Binding
         array    $qualifiedMap = [],
         bool     $liminal = false,
         bool     $lazily = false,
-        bool     $shared = true,
+        ?Lifetime $lifetime = null,
+        ?Closure $disposer = null,
     ) {
         $this->abstract     = $abstract;
         $this->concrete     = $concrete;
@@ -161,7 +190,8 @@ final readonly class Binding
         $this->qualifiedMap = $qualifiedMap;
         $this->liminal      = $liminal;
         $this->lazily       = $lazily;
-        $this->shared       = $shared;
+        $this->lifetime     = $lifetime;
+        $this->disposer     = $disposer;
     }
 
     /**

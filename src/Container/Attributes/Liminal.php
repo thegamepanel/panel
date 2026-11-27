@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Engine\Container\Attributes;
 
 use Attribute;
-use Engine\Container\Contracts\Resolvable;
 
 /**
  * Liminal Attribute
@@ -15,6 +14,6 @@ use Engine\Container\Contracts\Resolvable;
  * once all other strong references are released.
  */
 #[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_CLASS)]
-final readonly class Liminal implements Resolvable
+final readonly class Liminal
 {
 }

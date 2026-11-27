@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Engine\Container\Attributes;
 
 use Attribute;
-use Engine\Container\Contracts\Resolvable;
 
 /**
  * NoResolution Attribute
@@ -15,6 +14,6 @@ use Engine\Container\Contracts\Resolvable;
  * preventing unintended automatic instantiation.
  */
 #[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_CLASS)]
-final readonly class NoResolution implements Resolvable
+final readonly class NoResolution
 {
 }

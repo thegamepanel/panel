@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Engine\Container\Attributes;
 
 use Attribute;
-use Engine\Container\Contracts\Resolvable;
 
 /**
  * Lazy Attribute
@@ -15,6 +14,6 @@ use Engine\Container\Contracts\Resolvable;
  * until the proxy is first accessed.
  */
 #[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_CLASS)]
-final readonly class Lazy implements Resolvable
+final readonly class Lazy
 {
 }

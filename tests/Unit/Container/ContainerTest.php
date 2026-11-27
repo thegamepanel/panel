@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Tests\Unit\Container;
 
 use Engine\Container\Attributes\Ghost;
-use Engine\Container\Attributes\Liminal;
 use Engine\Container\Attributes\NoResolution;
 use Engine\Container\Bindings\Binding;
 use Engine\Container\Bindings\BindingCatalogue;
@@ -1326,15 +1325,16 @@ class ContainerTest extends TestCase
     /**
      * - A constructor parameter decorated with #[Liminal] causes the container to store
      *   the resolved dependency as a weak reference, so it is eligible for garbage
-     *   collection once all other strong references are released. The parent is bound
-     *   not shared, since a shared parent in the strong cache would hold the dependency
-     *   alive.
+     *   collection once all other strong references are released. The parameter is
+     *   resolved by the default resolver, since `#[Liminal]` is not a resolvable
+     *   attribute. The parent is bound 'Transient', since a parent in the strong cache
+     *   would hold the dependency alive.
      */
     #[Test]
     public function resolveClassWithLiminalParameterStoresDependencyWeakly(): void
     {
         $container = new Container(
-            new ResolverCatalogue([Liminal::class => GenericResolver::class], GenericResolver::class),
+            new ResolverCatalogue([], GenericResolver::class),
             new BindingCatalogue(
                 [
                     ClassWithProperty::class          => new Binding(ClassWithProperty::class),

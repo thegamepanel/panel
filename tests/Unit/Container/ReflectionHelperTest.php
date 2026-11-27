@@ -5,6 +5,7 @@ namespace Tests\Unit\Container;
 
 use ArrayObject;
 use Engine\Container\Attributes\Lazy;
+use Engine\Container\Attributes\Provide;
 use Engine\Container\Contracts\Resolvable;
 use Engine\Container\Dependency;
 use Engine\Container\Exceptions\InvalidClassException;
@@ -19,6 +20,7 @@ use ReflectionFunction;
 use ReflectionIntersectionType;
 use ReflectionMethod;
 use ReflectionNamedType;
+use ReflectionParameter;
 use ReflectionUnionType;
 use RuntimeException;
 use stdClass;
@@ -30,6 +32,7 @@ use Tests\Unit\Container\Fixtures\ClassExtendingStdClass;
 use Tests\Unit\Container\Fixtures\ClassWithMethods;
 use Tests\Unit\Container\Fixtures\ClassWithPrivateConstructor;
 use Tests\Unit\Container\Fixtures\ClassWithProperty;
+use Tests\Unit\Container\Fixtures\ClassWithProvider;
 use Tests\Unit\Container\Fixtures\ClassWithStaticProperty;
 use Tests\Unit\Container\Fixtures\ClassWithTypedParameters;
 use Tests\Unit\Container\Fixtures\ClassWithVirtualProperty;
@@ -483,9 +486,9 @@ class ReflectionHelperTest extends TestCase
     #[Test]
     public function getAttributeInstanceReturnsNullForParentTypeWithDefaultExactMatch(): void
     {
-        // LazyClass has #[Lazy], and Lazy implements Resolvable. With exact matching
-        // (the default), searching for Resolvable::class finds nothing.
-        $reflector = new ReflectionClass(LazyClass::class);
+        // The parameter has #[Provide], and Provide implements Resolvable. With exact
+        // matching (the default), searching for Resolvable::class finds nothing.
+        $reflector = new ReflectionParameter([ClassWithProvider::class, '__construct'], 'provider');
 
         $result = ReflectionHelper::getAttributeInstance($reflector, Resolvable::class);
 
@@ -499,13 +502,14 @@ class ReflectionHelperTest extends TestCase
     #[Test]
     public function getAttributeInstanceWithInstanceOfFindsDerivedAttributeViaParentType(): void
     {
-        // LazyClass has #[Lazy]. Lazy implements Resolvable. With $instanceOf = true,
-        // searching for Resolvable::class returns the Lazy attribute instance.
-        $reflector = new ReflectionClass(LazyClass::class);
+        // The parameter has #[Provide]. Provide implements Resolvable. With
+        // $instanceOf = true, searching for Resolvable::class returns the Provide
+        // attribute instance.
+        $reflector = new ReflectionParameter([ClassWithProvider::class, '__construct'], 'provider');
 
         $result = ReflectionHelper::getAttributeInstance($reflector, Resolvable::class, true);
 
-        $this->assertInstanceOf(Lazy::class, $result);
+        $this->assertInstanceOf(Provide::class, $result);
     }
 
     /**

@@ -21,7 +21,9 @@ use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use RuntimeException;
 use Tests\Unit\Container\Fixtures\BothLifetimesClass;
+use Tests\Unit\Container\Fixtures\ClassWithAbstractProvider;
 use Tests\Unit\Container\Fixtures\ClassWithMethods;
+use Tests\Unit\Container\Fixtures\ClassWithMissingProvider;
 use Tests\Unit\Container\Fixtures\ClassWithProvider;
 use Tests\Unit\Container\Fixtures\ClassWithUnprovidableProvider;
 use Tests\Unit\Container\Fixtures\DisposableCycleClass;
@@ -496,6 +498,41 @@ class ContainerLifetimeTest extends TestCase
 
         try {
             $container->resolve(Resolution::for(ClassWithUnprovidableProvider::class));
+            $this->fail('Building the provider should have thrown.');
+        } catch (DependencyResolutionException $e) {
+            $this->assertInstanceOf(DependencyResolutionException::class, $e->getPrevious());
+            $this->assertStringStartsWith('Cannot provide', $e->getPrevious()->getMessage());
+        }
+    }
+
+    /**
+     * - A provided abstract class with no binding exists but cannot be constructed, so
+     *   it fails when the provider is built.
+     */
+    #[Test]
+    public function abstractProvidedClassFailsWhenTheProviderIsBuilt(): void
+    {
+        $this->assertProviderFailsWhenBuilt(ClassWithAbstractProvider::class);
+    }
+
+    /**
+     * - A provided class that does not exist fails when the provider is built.
+     */
+    #[Test]
+    public function missingProvidedClassFailsWhenTheProviderIsBuilt(): void
+    {
+        $this->assertProviderFailsWhenBuilt(ClassWithMissingProvider::class);
+    }
+
+    /**
+     * @param class-string $class
+     */
+    private function assertProviderFailsWhenBuilt(string $class): void
+    {
+        $container = $this->buildContainerWithProviderResolver();
+
+        try {
+            $container->resolve(Resolution::for($class));
             $this->fail('Building the provider should have thrown.');
         } catch (DependencyResolutionException $e) {
             $this->assertInstanceOf(DependencyResolutionException::class, $e->getPrevious());

@@ -33,6 +33,7 @@ final readonly class Dependency
      * @param bool                                                                    $hasDefault
      * @param TType|null                                                              $default
      * @param bool                                                                    $liminal
+     * @param bool                                                                    $lazy
      */
     public function __construct(
         public string                                                                  $parameter,
@@ -44,6 +45,7 @@ final readonly class Dependency
         public bool                                                                    $hasDefault = false,
         public mixed                                                                   $default = null,
         public bool                                                                    $liminal = false,
+        public bool                                                                    $lazy = false,
     ) {
     }
 }

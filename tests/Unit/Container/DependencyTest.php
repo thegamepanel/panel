@@ -55,6 +55,18 @@ class DependencyTest extends TestCase
         $this->assertFalse($dependency->liminal);
     }
 
+    /**
+     * - When no $lazy argument is supplied, the dependency is not marked for lazy
+     *   resolution.
+     */
+    #[Test]
+    public function dependencyDefaultsLazyToFalse(): void
+    {
+        $dependency = new Dependency('param', null);
+
+        $this->assertFalse($dependency->lazy);
+    }
+
     // -------------------------------------------------------------------------
     // Setting flags
     // -------------------------------------------------------------------------
@@ -95,6 +107,18 @@ class DependencyTest extends TestCase
         $dependency = new Dependency('param', null, liminal: true);
 
         $this->assertTrue($dependency->liminal);
+    }
+
+    /**
+     * - When $lazy is set to true the property stores that value, signalling that the
+     *   dependency should be resolved as a lazy proxy.
+     */
+    #[Test]
+    public function lazyCanBeSetToTrue(): void
+    {
+        $dependency = new Dependency('param', null, lazy: true);
+
+        $this->assertTrue($dependency->lazy);
     }
 
     // -------------------------------------------------------------------------

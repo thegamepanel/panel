@@ -42,6 +42,7 @@ use Tests\Unit\Container\Fixtures\ClassWithDependency;
 use Tests\Unit\Container\Fixtures\ClassWithGhostAbstractDependency;
 use Tests\Unit\Container\Fixtures\ClassWithGhostDependency;
 use Tests\Unit\Container\Fixtures\ClassWithGhostScalarDependency;
+use Tests\Unit\Container\Fixtures\ClassWithLazyDependency;
 use Tests\Unit\Container\Fixtures\ClassWithLiminalDependency;
 use Tests\Unit\Container\Fixtures\ClassWithMethods;
 use Tests\Unit\Container\Fixtures\ClassWithMixedParams;
@@ -1252,7 +1253,7 @@ class ContainerTest extends TestCase
     }
 
     // -------------------------------------------------------------------------
-    // Parameter-level Ghost and Liminal attributes
+    // Parameter-level Ghost, Lazy and Liminal attributes
     // -------------------------------------------------------------------------
 
     /**
@@ -1320,6 +1321,23 @@ class ContainerTest extends TestCase
         $result = $container->resolve(Resolution::for(ClassWithGhostAbstractDependency::class));
 
         $this->assertInstanceOf(ConcreteClass::class, $result->dep);
+    }
+
+    /**
+     * - A constructor parameter decorated with #[Lazy] receives a lazy proxy, whose
+     *   instance is constructed when the proxy is first used.
+     */
+    #[Test]
+    public function resolveClassWithLazyParameterCreatesLazyProxy(): void
+    {
+        $container = $this->buildContainer();
+
+        $result = $container->resolve(Resolution::for(ClassWithLazyDependency::class));
+
+        $this->assertTrue(
+            new ReflectionClass(ClassWithProperty::class)->isUninitializedLazyObject($result->dependency),
+        );
+        $this->assertSame('initialized', $result->dependency->value);
     }
 
     /**

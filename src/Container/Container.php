@@ -910,6 +910,7 @@ final class Container
             $parameter->isDefaultValueAvailable(),
             $parameter->isDefaultValueAvailable() ? $parameter->getDefaultValue() : null,
             ReflectionHelper::getAttributeInstance($parameter, Liminal::class) !== null,
+            ReflectionHelper::getAttributeInstance($parameter, Lazy::class)    !== null,
         );
     }
 

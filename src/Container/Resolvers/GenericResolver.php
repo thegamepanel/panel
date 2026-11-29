@@ -77,6 +77,10 @@ final class GenericResolver implements Resolver
         if ($dependency->liminal) {
             $resolution->liminal();
         }
+
+        if ($dependency->lazy) {
+            $resolution->lazily();
+        }
     }
 
     /**

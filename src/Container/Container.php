@@ -858,10 +858,23 @@ final class Container
                 break;
             }
 
+            $noResolution = ReflectionHelper::getAttributeInstance($parameter, NoResolution::class) !== null;
+
+            // A parameter marked as 'no resolution' is never resolved, so
+            // without an argument it's left out, and PHP gives it its default.
+            if ($noResolution && $parameter->isDefaultValueAvailable()) {
+                continue;
+            }
+
             // Create a representation of the dependency and then resolve it.
             $dependency = $this->createDependency($parameter);
 
             try {
+                // Without a default, it has to be supplied.
+                if ($noResolution) {
+                    throw UnresolvableClassException::parameter($parameter->name);
+                }
+
                 /** @phpstan-ignore argument.type */
                 $dependencies[$dependency->parameter] = $this->resolveDependency($dependency);
             } catch (CircularDependencyException $e) {

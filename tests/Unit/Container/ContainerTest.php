@@ -50,11 +50,13 @@ use Tests\Unit\Container\Fixtures\ClassWithMultipleDependencies;
 use Tests\Unit\Container\Fixtures\ClassWithNamedAndQualifiedDependency;
 use Tests\Unit\Container\Fixtures\ClassWithNamedDependency;
 use Tests\Unit\Container\Fixtures\ClassWithNoResolution;
+use Tests\Unit\Container\Fixtures\ClassWithNoResolutionDependency;
 use Tests\Unit\Container\Fixtures\ClassWithPrivateConstructor;
 use Tests\Unit\Container\Fixtures\ClassWithPrivateMethod;
 use Tests\Unit\Container\Fixtures\ClassWithProperty;
 use Tests\Unit\Container\Fixtures\ClassWithPropertySubclass;
 use Tests\Unit\Container\Fixtures\ClassWithRepeatedDependency;
+use Tests\Unit\Container\Fixtures\ClassWithRequiredNoResolutionDependency;
 use Tests\Unit\Container\Fixtures\ClassWithRequiredScalarParam;
 use Tests\Unit\Container\Fixtures\ClassWithScalarDefault;
 use Tests\Unit\Container\Fixtures\ClassWithThrowingAttribute;
@@ -1253,7 +1255,7 @@ class ContainerTest extends TestCase
     }
 
     // -------------------------------------------------------------------------
-    // Parameter-level Ghost, Lazy and Liminal attributes
+    // Parameter-level Ghost, Lazy, Liminal and NoResolution attributes
     // -------------------------------------------------------------------------
 
     /**
@@ -1370,6 +1372,118 @@ class ContainerTest extends TestCase
         gc_collect_cycles();
 
         $this->assertNull($weak->get());
+    }
+
+    /**
+     * - A constructor parameter decorated with #[NoResolution] is never resolved, so with
+     *   no argument supplied it takes its default.
+     */
+    #[Test]
+    public function resolveClassWithNoResolutionParameterTakesItsDefault(): void
+    {
+        $container = $this->buildContainer();
+
+        $result = $container->resolve(Resolution::for(ClassWithNoResolutionDependency::class));
+
+        $this->assertNull($result->dependency);
+    }
+
+    /**
+     * - Leaving out a defaulted parameter decorated with #[NoResolution] still resolves
+     *   the parameters after it.
+     */
+    #[Test]
+    public function invokeCallableWithNoResolutionParameterStillResolvesLaterParameters(): void
+    {
+        $container = $this->buildContainer();
+
+        [$first, $second] = $container->invoke(Invocation::callable(
+            static fn (#[NoResolution] ?ClassWithMethods $first = null, ?ClassWithMethods $second = null) => [$first, $second],
+        ));
+
+        $this->assertNull($first);
+        $this->assertInstanceOf(ClassWithMethods::class, $second);
+    }
+
+    /**
+     * - A constructor parameter decorated with #[NoResolution] with no default has to be
+     *   supplied, so resolving it without an argument throws, wrapped in the exception
+     *   naming the parameter and constructor.
+     */
+    #[Test]
+    public function resolveClassWithRequiredNoResolutionParameterThrowsUnresolvableClassException(): void
+    {
+        $container = $this->buildContainer();
+
+        try {
+            $container->resolve(Resolution::for(ClassWithRequiredNoResolutionDependency::class));
+            $this->fail('Expected a DependencyResolutionException');
+        } catch (DependencyResolutionException $e) {
+            $this->assertSame(
+                sprintf(
+                    'Cannot resolve the parameter "$dependency" of "%s::__construct".',
+                    ClassWithRequiredNoResolutionDependency::class,
+                ),
+                $e->getMessage(),
+            );
+            $this->assertInstanceOf(UnresolvableClassException::class, $e->getPrevious());
+        }
+    }
+
+    /**
+     * - A callable parameter decorated with #[NoResolution] receives the argument supplied
+     *   for it.
+     */
+    #[Test]
+    public function invokeCallableWithNoResolutionParameterReceivesSuppliedArgument(): void
+    {
+        $container  = $this->buildContainer();
+        $dependency = new ClassWithMethods();
+
+        $result = $container->invoke(
+            Invocation::callable(static fn (#[NoResolution] ClassWithMethods $dependency) => $dependency)
+                ->with(['dependency' => $dependency]),
+        );
+
+        $this->assertSame($dependency, $result);
+    }
+
+    /**
+     * - A supplied argument is used instead of the default of a parameter decorated with
+     *   #[NoResolution].
+     */
+    #[Test]
+    public function invokeCallableWithNoResolutionParameterPrefersSuppliedArgumentToDefault(): void
+    {
+        $container  = $this->buildContainer();
+        $dependency = new ClassWithMethods();
+
+        $result = $container->invoke(
+            Invocation::callable(static fn (#[NoResolution] ?ClassWithMethods $dependency = null) => $dependency)
+                ->with(['dependency' => $dependency]),
+        );
+
+        $this->assertSame($dependency, $result);
+    }
+
+    /**
+     * - A callable parameter decorated with #[NoResolution] with no default and no
+     *   argument throws, wrapped in the exception naming the parameter.
+     */
+    #[Test]
+    public function invokeCallableWithNoResolutionParameterAndNoArgumentThrows(): void
+    {
+        $container = $this->buildContainer();
+
+        try {
+            $container->invoke(
+                Invocation::callable(static fn (#[NoResolution] ClassWithMethods $dependency) => $dependency),
+            );
+            $this->fail('Expected a DependencyResolutionException');
+        } catch (DependencyResolutionException $e) {
+            $this->assertStringStartsWith('Cannot resolve the parameter "$dependency"', $e->getMessage());
+            $this->assertInstanceOf(UnresolvableClassException::class, $e->getPrevious());
+        }
     }
 
     // -------------------------------------------------------------------------

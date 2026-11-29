@@ -215,6 +215,25 @@ class ExceptionsTest extends TestCase
         );
     }
 
+    /**
+     * - An unresolvable parameter error produces the expected message, naming both the
+     *   parameter and the NoResolution attribute.
+     */
+    #[Test]
+    public function unresolvableClassParameterProducesExpectedMessage(): void
+    {
+        $e = UnresolvableClassException::parameter('locked');
+
+        $this->assertInstanceOf(UnresolvableClassException::class, $e);
+        $this->assertSame(
+            sprintf(
+                'The parameter "$locked" is marked with \'%s\', so must be supplied as an argument.',
+                NoResolution::class,
+            ),
+            $e->getMessage(),
+        );
+    }
+
     // -------------------------------------------------------------------------
     // DependencyResolutionException
     // -------------------------------------------------------------------------

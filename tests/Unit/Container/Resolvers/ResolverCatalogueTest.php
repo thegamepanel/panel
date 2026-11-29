@@ -8,12 +8,12 @@ use Engine\Container\Container;
 use Engine\Container\Contracts\Resolver;
 use Engine\Container\Exceptions\InvalidResolverException;
 use Engine\Container\Resolvers\GenericResolver;
-use Engine\Container\Resolvers\GhostResolver;
 use Engine\Container\Resolvers\ResolverCatalogue;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Tests\Unit\Container\Fixtures\TestResolvable;
+use Tests\Unit\Container\Fixtures\TestResolver;
 
 #[Group('unit'), Group('container'), Group('resolvers')]
 class ResolverCatalogueTest extends TestCase
@@ -26,12 +26,12 @@ class ResolverCatalogueTest extends TestCase
     public function constructorStoresResolversAndDefault(): void
     {
         $catalogue = new ResolverCatalogue(
-            [TestResolvable::class => GhostResolver::class],
+            [TestResolvable::class => TestResolver::class],
             GenericResolver::class,
         );
 
         $this->assertSame(GenericResolver::class, $catalogue->default);
-        $this->assertSame([TestResolvable::class => GhostResolver::class], $catalogue->resolvers);
+        $this->assertSame([TestResolvable::class => TestResolver::class], $catalogue->resolvers);
     }
 
     /**
@@ -58,7 +58,7 @@ class ResolverCatalogueTest extends TestCase
     public function getReturnsInstanceOfRegisteredResolverForResolvable(): void
     {
         $catalogue = new ResolverCatalogue(
-            [TestResolvable::class => GhostResolver::class],
+            [TestResolvable::class => TestResolver::class],
             GenericResolver::class,
         );
         $container = $this->buildContainer($catalogue);
@@ -66,7 +66,7 @@ class ResolverCatalogueTest extends TestCase
         $resolver = $catalogue->get($container, new TestResolvable());
 
         $this->assertInstanceOf(Resolver::class, $resolver);
-        $this->assertInstanceOf(GhostResolver::class, $resolver);
+        $this->assertInstanceOf(TestResolver::class, $resolver);
     }
 
     /**
@@ -108,7 +108,7 @@ class ResolverCatalogueTest extends TestCase
     public function getReturnsCachedInstanceOnSubsequentCalls(): void
     {
         $catalogue = new ResolverCatalogue(
-            [TestResolvable::class => GhostResolver::class],
+            [TestResolvable::class => TestResolver::class],
             GenericResolver::class,
         );
         $container = $this->buildContainer($catalogue);

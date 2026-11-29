@@ -287,18 +287,6 @@ class ExceptionsTest extends TestCase
     }
 
     /**
-     * - A ghost resolution failure error produces the expected message.
-     */
-    #[Test]
-    public function dependencyGhostProducesExpectedMessage(): void
-    {
-        $e = DependencyResolutionException::ghost('string');
-
-        $this->assertInstanceOf(DependencyResolutionException::class, $e);
-        $this->assertSame('Cannot create a ghost object for "string".', $e->getMessage());
-    }
-
-    /**
      * - A named-and-qualified error produces the expected message.
      */
     #[Test]

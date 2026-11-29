@@ -41,14 +41,6 @@ final class DependencyResolutionException extends RuntimeException implements Co
         ), previous: $previous);
     }
 
-    public static function ghost(string $type): self
-    {
-        return new self(sprintf(
-            'Cannot create a ghost object for "%s".',
-            $type,
-        ));
-    }
-
     public static function provider(string $class): self
     {
         return new self(sprintf(

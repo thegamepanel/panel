@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Container;
 
-use Engine\Container\Attributes\Ghost;
 use Engine\Container\Attributes\NoResolution;
 use Engine\Container\Bindings\Binding;
 use Engine\Container\Bindings\BindingCatalogue;
@@ -18,7 +17,6 @@ use Engine\Container\Exceptions\UnresolvableClassException;
 use Engine\Container\Invocation;
 use Engine\Container\Resolution;
 use Engine\Container\Resolvers\GenericResolver;
-use Engine\Container\Resolvers\GhostResolver;
 use Engine\Container\Resolvers\ResolverCatalogue;
 use Engine\Support\Lifetime;
 use PHPUnit\Framework\Attributes\Group;
@@ -39,9 +37,6 @@ use Tests\Unit\Container\Fixtures\ClassExtendingStdClass;
 use Tests\Unit\Container\Fixtures\ClassLeadingIntoCircularDependency;
 use Tests\Unit\Container\Fixtures\ClassWithAbstractDependency;
 use Tests\Unit\Container\Fixtures\ClassWithDependency;
-use Tests\Unit\Container\Fixtures\ClassWithGhostAbstractDependency;
-use Tests\Unit\Container\Fixtures\ClassWithGhostDependency;
-use Tests\Unit\Container\Fixtures\ClassWithGhostScalarDependency;
 use Tests\Unit\Container\Fixtures\ClassWithLazyDependency;
 use Tests\Unit\Container\Fixtures\ClassWithLiminalDependency;
 use Tests\Unit\Container\Fixtures\ClassWithMethods;
@@ -66,16 +61,15 @@ use Tests\Unit\Container\Fixtures\ConcreteClassWithProperty;
 use Tests\Unit\Container\Fixtures\DecoratableInterface;
 use Tests\Unit\Container\Fixtures\DecoratedClass;
 use Tests\Unit\Container\Fixtures\DecoratingClass;
-use Tests\Unit\Container\Fixtures\EagerClassUsingGhostDependency;
 use Tests\Unit\Container\Fixtures\EagerClassUsingLazyDependency;
-use Tests\Unit\Container\Fixtures\GhostCircularFirst;
-use Tests\Unit\Container\Fixtures\GhostCircularSecond;
 use Tests\Unit\Container\Fixtures\LazyCircularFirst;
 use Tests\Unit\Container\Fixtures\LazyCircularSecond;
 use Tests\Unit\Container\Fixtures\LazyClass;
 use Tests\Unit\Container\Fixtures\LazyClassDependingOnEager;
 use Tests\Unit\Container\Fixtures\LazyClassWithNoResolution;
 use Tests\Unit\Container\Fixtures\LazyConcreteClass;
+use Tests\Unit\Container\Fixtures\LazyParameterCircularFirst;
+use Tests\Unit\Container\Fixtures\LazyParameterCircularSecond;
 use Tests\Unit\Container\Fixtures\LiminalClass;
 use Tests\Unit\Container\Fixtures\LiminalInterface;
 use Tests\Unit\Container\Fixtures\MutualDependencyFirst;
@@ -1255,75 +1249,8 @@ class ContainerTest extends TestCase
     }
 
     // -------------------------------------------------------------------------
-    // Parameter-level Ghost, Lazy, Liminal and NoResolution attributes
+    // Parameter-level Lazy, Liminal and NoResolution attributes
     // -------------------------------------------------------------------------
-
-    /**
-     * - A constructor parameter decorated with #[Ghost] causes the container to route
-     *   the dependency through the GhostResolver, which produces an uninitialised lazy
-     *   ghost object rather than a fully resolved instance.
-     */
-    #[Test]
-    public function resolveClassWithGhostParameterCreatesGhostProxy(): void
-    {
-        $container = $this->buildContainerWithGhostResolver();
-
-        $result = $container->resolve(Resolution::for(ClassWithGhostDependency::class));
-
-        $this->assertTrue(
-            new ReflectionClass(ClassWithProperty::class)->isUninitializedLazyObject($result->dependency),
-        );
-    }
-
-    /**
-     * - A constructor parameter decorated with #[Ghost] on a built-in scalar type cannot
-     *   be turned into a ghost object, so the GhostResolver must throw a
-     *   DependencyResolutionException rather than silently producing an invalid instance.
-     *   The container wraps it in one naming the parameter and constructor, with the
-     *   resolver's exception as the previous.
-     */
-    #[Test]
-    public function resolveClassWithGhostParameterOnNonClassTypeThrowsDependencyResolutionException(): void
-    {
-        $container = $this->buildContainerWithGhostResolver();
-
-        try {
-            $container->resolve(Resolution::for(ClassWithGhostScalarDependency::class));
-            $this->fail('Expected a DependencyResolutionException');
-        } catch (DependencyResolutionException $e) {
-            $this->assertSame(
-                sprintf('Cannot resolve the parameter "$name" of "%s::__construct".', ClassWithGhostScalarDependency::class),
-                $e->getMessage(),
-            );
-
-            $previous = $e->getPrevious();
-
-            $this->assertInstanceOf(DependencyResolutionException::class, $previous);
-            $this->assertSame('Cannot create a ghost object for "string".', $previous->getMessage());
-        }
-    }
-
-    /**
-     * - When the type of a #[Ghost]-decorated parameter has a binding with a concrete
-     *   class, the ghost must be created for the concrete rather than the abstract, so
-     *   the initialised object is a valid, usable instance of the concrete type.
-     */
-    #[Test]
-    public function resolveClassWithGhostParameterUsesConcreteclassFromBinding(): void
-    {
-        $container = new Container(
-            new ResolverCatalogue([Ghost::class => GhostResolver::class], GenericResolver::class),
-            new BindingCatalogue(
-                [AbstractInterface::class => new Binding(AbstractInterface::class, concrete: ConcreteClass::class)],
-                [],
-                [],
-            ),
-        );
-
-        $result = $container->resolve(Resolution::for(ClassWithGhostAbstractDependency::class));
-
-        $this->assertInstanceOf(ConcreteClass::class, $result->dep);
-    }
 
     /**
      * - A constructor parameter decorated with #[Lazy] receives a lazy proxy, whose
@@ -2385,41 +2312,24 @@ class ContainerTest extends TestCase
     }
 
     /**
-     * - A #[Ghost] parameter breaks a circular dependency between two bound classes,
-     *   because the ghost's constructor runs on first access, after the class requiring
-     *   it is cached.
+     * - A #[Lazy] parameter breaks a circular dependency between two bound classes,
+     *   because the proxy's instance is resolved on first access, after the class
+     *   requiring it is cached.
      */
     #[Test]
-    public function resolveCircularDependencyThroughGhostParameterResolves(): void
+    public function resolveCircularDependencyThroughLazyParameterResolves(): void
     {
-        $container = $this->buildContainerWithGhostResolver(
-            new Binding(GhostCircularFirst::class),
-            new Binding(GhostCircularSecond::class),
+        $container = $this->buildContainerWith(
+            new Binding(LazyParameterCircularFirst::class),
+            new Binding(LazyParameterCircularSecond::class),
         );
 
-        $first = $container->resolve(Resolution::for(GhostCircularFirst::class));
+        $first = $container->resolve(Resolution::for(LazyParameterCircularFirst::class));
 
-        $this->assertTrue(new ReflectionClass(GhostCircularSecond::class)->isUninitializedLazyObject($first->second));
+        $this->assertTrue(
+            new ReflectionClass(LazyParameterCircularSecond::class)->isUninitializedLazyObject($first->second),
+        );
         $this->assertSame($first, $first->second->first);
-    }
-
-    /**
-     * - A ghost initialised inside the constructor that requested it is a circular
-     *   dependency, because that constructor's entry is still on the stack. The ghost
-     *   adds no entry of its own, so the chain names only the requesting class.
-     */
-    #[Test]
-    public function resolveClassInitialisingGhostDependencyInItsConstructorThrowsCircularDependencyException(): void
-    {
-        $container = $this->buildContainerWithGhostResolver();
-
-        $this->expectException(CircularDependencyException::class);
-        $this->expectExceptionMessage(sprintf(
-            'Circular dependency detected: "%1$s" -> "%1$s".',
-            EagerClassUsingGhostDependency::class,
-        ));
-
-        $container->resolve(Resolution::for(EagerClassUsingGhostDependency::class));
     }
 
     /**
@@ -2735,19 +2645,6 @@ class ContainerTest extends TestCase
         return new Container(
             new ResolverCatalogue([], GenericResolver::class),
             new BindingCatalogue([$binding->abstract => $binding], $aliases, []),
-        );
-    }
-
-    private function buildContainerWithGhostResolver(Binding ...$bindings): Container
-    {
-        $map = [];
-        foreach ($bindings as $binding) {
-            $map[$binding->abstract] = $binding;
-        }
-
-        return new Container(
-            new ResolverCatalogue([Ghost::class => GhostResolver::class], GenericResolver::class),
-            new BindingCatalogue($map, [], []),
         );
     }
 }

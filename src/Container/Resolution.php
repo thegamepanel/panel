@@ -72,6 +72,12 @@ final class Resolution
      */
     public function with(array $arguments): self
     {
+        // A lazy proxy may resolve its instance after another resolution has
+        // cached it, so a lazy resolution carries no arguments.
+        if ($this->lazily && $arguments !== []) {
+            throw InvalidResolutionException::lazyWithArguments($this->class);
+        }
+
         $this->arguments = array_merge($this->arguments, $arguments);
 
         return $this;
@@ -126,6 +132,10 @@ final class Resolution
      */
     public function lazily(): self
     {
+        if ($this->arguments !== []) {
+            throw InvalidResolutionException::lazyWithArguments($this->class);
+        }
+
         $this->lazily = true;
 
         return $this;

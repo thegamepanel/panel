@@ -72,6 +72,18 @@ class ExceptionsTest extends TestCase
         );
     }
 
+    /**
+     * - A lazy resolution given arguments produces the expected message.
+     */
+    #[Test]
+    public function invalidResolutionForLazyWithArgumentsProducesExpectedMessage(): void
+    {
+        $e = InvalidResolutionException::lazyWithArguments('SomeClass');
+
+        $this->assertInstanceOf(InvalidResolutionException::class, $e);
+        $this->assertSame('Class "SomeClass" cannot be resolved lazily with arguments.', $e->getMessage());
+    }
+
     // -------------------------------------------------------------------------
     // BindingNotFoundException
     // -------------------------------------------------------------------------

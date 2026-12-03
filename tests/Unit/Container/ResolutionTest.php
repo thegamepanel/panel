@@ -182,6 +182,59 @@ class ResolutionTest extends TestCase
     }
 
     /**
+     * - `lazily()` on a resolution that carries arguments throws, since a lazy
+     *   resolution carries none.
+     */
+    #[Test]
+    public function lazilyOnAResolutionWithArgumentsThrows(): void
+    {
+        $instance = Resolution::for(ClassWithMethods::class)->with(['key' => 'value']);
+
+        $this->expectException(InvalidResolutionException::class);
+        $this->expectExceptionMessage(sprintf(
+            'Class "%s" cannot be resolved lazily with arguments.',
+            ClassWithMethods::class,
+        ));
+
+        $instance->lazily();
+    }
+
+    /**
+     * - `with()` given arguments for a lazy resolution throws, and leaves the resolution
+     *   without them.
+     */
+    #[Test]
+    public function withArgumentsOnALazyResolutionThrows(): void
+    {
+        $instance = Resolution::for(ClassWithMethods::class)->lazily();
+
+        try {
+            $instance->with(['key' => 'value']);
+            $this->fail('Expected an InvalidResolutionException');
+        } catch (InvalidResolutionException $e) {
+            $this->assertSame(
+                sprintf('Class "%s" cannot be resolved lazily with arguments.', ClassWithMethods::class),
+                $e->getMessage(),
+            );
+        }
+
+        $this->assertSame([], $instance->arguments);
+    }
+
+    /**
+     * - `with()` given no arguments for a lazy resolution adds nothing, so it does not
+     *   throw.
+     */
+    #[Test]
+    public function withNoArgumentsOnALazyResolutionDoesNotThrow(): void
+    {
+        $instance = Resolution::for(ClassWithMethods::class)->lazily()->with([]);
+
+        $this->assertTrue($instance->shouldResolveLazily());
+        $this->assertSame([], $instance->arguments);
+    }
+
+    /**
      * - `liminal()` modifies the resolution in place, activates the liminal scope
      *   predicate, and returns the same instance for fluent chaining.
      */

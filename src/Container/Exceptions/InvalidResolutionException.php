@@ -26,4 +26,19 @@ final class InvalidResolutionException extends InvalidArgumentException implemen
             $qualifier,
         ));
     }
+
+    /**
+     * Used when a lazy resolution would carry arguments.
+     *
+     * @param class-string $class
+     *
+     * @return InvalidResolutionException
+     */
+    public static function lazyWithArguments(string $class): self
+    {
+        return new self(sprintf(
+            'Class "%s" cannot be resolved lazily with arguments.',
+            $class,
+        ));
+    }
 }

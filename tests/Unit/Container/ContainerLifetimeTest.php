@@ -31,8 +31,10 @@ use Tests\Unit\Container\Fixtures\DisposableCycleParent;
 use Tests\Unit\Container\Fixtures\DisposableProcessClass;
 use Tests\Unit\Container\Fixtures\DisposableTransientClass;
 use Tests\Unit\Container\Fixtures\DisposalLog;
+use Tests\Unit\Container\Fixtures\LazyClass;
 use Tests\Unit\Container\Fixtures\LazyCycleClass;
 use Tests\Unit\Container\Fixtures\LazyCycleClassWithoutProperties;
+use Tests\Unit\Container\Fixtures\LazyDisposableCycleClass;
 use Tests\Unit\Container\Fixtures\PerCycleClass;
 use Tests\Unit\Container\Fixtures\PerCycleInterface;
 use Tests\Unit\Container\Fixtures\PerProcessClass;
@@ -360,6 +362,58 @@ class ContainerLifetimeTest extends TestCase
         $this->expectException(LifetimeException::class);
 
         $proxy->value;
+    }
+
+    /**
+     * - Two lazy resolutions of a 'Process' class give two lazy proxies, which forward to
+     *   one instance.
+     */
+    #[Test]
+    public function twoLazyResolutionsOfAProcessClassForwardToOneInstance(): void
+    {
+        $container = $this->buildContainer(new Binding(LazyClass::class));
+        $reflector = new ReflectionClass(LazyClass::class);
+
+        $first  = $container->resolve(Resolution::for(LazyClass::class));
+        $second = $container->resolve(Resolution::for(LazyClass::class));
+
+        $this->assertNotSame($first, $second);
+        $this->assertTrue($reflector->isUninitializedLazyObject($first));
+        $this->assertTrue($reflector->isUninitializedLazyObject($second));
+        $this->assertSame($reflector->initializeLazyObject($first), $reflector->initializeLazyObject($second));
+    }
+
+    /**
+     * - A lazy proxy of a 'Cycle' class that is never accessed constructs nothing, so
+     *   there is nothing to dispose of when the cycle closes.
+     */
+    #[Test]
+    public function neverAccessedLazyCycleProxyConstructsNothingAndIsNotDisposed(): void
+    {
+        $container = $this->buildContainer();
+
+        $container->openCycle();
+        $container->resolve(Resolution::for(LazyDisposableCycleClass::class));
+        $container->closeCycle();
+
+        $this->assertSame([], DisposalLog::$entries);
+    }
+
+    /**
+     * - A lazy proxy of a 'Cycle' class that is accessed has its instance disposed of when
+     *   the cycle closes.
+     */
+    #[Test]
+    public function accessedLazyCycleProxyIsDisposedOfWhenTheCycleCloses(): void
+    {
+        $container = $this->buildContainer();
+
+        $container->openCycle();
+        $proxy = $container->resolve(Resolution::for(LazyDisposableCycleClass::class));
+        $proxy->value;
+        $container->closeCycle();
+
+        $this->assertSame(['constructed', 'disposed'], DisposalLog::$entries);
     }
 
     /**

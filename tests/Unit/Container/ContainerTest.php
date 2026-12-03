@@ -12,6 +12,7 @@ use Engine\Container\Exceptions\CircularDependencyException;
 use Engine\Container\Exceptions\DependencyResolutionException;
 use Engine\Container\Exceptions\InvalidClassException;
 use Engine\Container\Exceptions\InvalidInvocationException;
+use Engine\Container\Exceptions\InvalidResolutionException;
 use Engine\Container\Exceptions\NotInstantiableException;
 use Engine\Container\Exceptions\UnresolvableClassException;
 use Engine\Container\Invocation;
@@ -67,6 +68,7 @@ use Tests\Unit\Container\Fixtures\LazyCircularSecond;
 use Tests\Unit\Container\Fixtures\LazyClass;
 use Tests\Unit\Container\Fixtures\LazyClassDependingOnEager;
 use Tests\Unit\Container\Fixtures\LazyClassWithNoResolution;
+use Tests\Unit\Container\Fixtures\LazyClassWithoutProperties;
 use Tests\Unit\Container\Fixtures\LazyConcreteClass;
 use Tests\Unit\Container\Fixtures\LazyParameterCircularFirst;
 use Tests\Unit\Container\Fixtures\LazyParameterCircularSecond;
@@ -255,6 +257,59 @@ class ContainerTest extends TestCase
         $this->assertInstanceOf(LazyConcreteClass::class, $proxy);
         $this->assertTrue(new ReflectionClass(LazyConcreteClass::class)->isUninitializedLazyObject($proxy));
         $this->assertSame('initialized', $proxy->value);
+    }
+
+    /**
+     * - A class marked #[Lazy] resolved with arguments throws at the lazy proxy step,
+     *   since a lazy resolution carries no arguments.
+     */
+    #[Test]
+    public function resolveLazyClassWithArgumentsThrowsInvalidResolutionException(): void
+    {
+        $container = $this->buildContainer();
+
+        $this->expectException(InvalidResolutionException::class);
+        $this->expectExceptionMessage(sprintf(
+            'Class "%s" cannot be resolved lazily with arguments.',
+            LazyClass::class,
+        ));
+
+        $container->resolve(Resolution::for(LazyClass::class)->with(['value' => 'custom']));
+    }
+
+    /**
+     * - A binding marked lazy resolved with arguments throws at the lazy proxy step.
+     */
+    #[Test]
+    public function resolveLazyBindingWithArgumentsThrowsInvalidResolutionException(): void
+    {
+        $container = $this->buildContainerWith(new Binding(ClassWithProperty::class, lazily: true));
+
+        $this->expectException(InvalidResolutionException::class);
+        $this->expectExceptionMessage(sprintf(
+            'Class "%s" cannot be resolved lazily with arguments.',
+            ClassWithProperty::class,
+        ));
+
+        $container->resolve(Resolution::for(ClassWithProperty::class)->with(['value' => 'custom']));
+    }
+
+    /**
+     * - A class marked #[Lazy] with no properties resolved with arguments throws, even
+     *   though it would be given no lazy proxy.
+     */
+    #[Test]
+    public function resolveLazyClassWithoutPropertiesWithArgumentsThrowsInvalidResolutionException(): void
+    {
+        $container = $this->buildContainer();
+
+        $this->expectException(InvalidResolutionException::class);
+        $this->expectExceptionMessage(sprintf(
+            'Class "%s" cannot be resolved lazily with arguments.',
+            LazyClassWithoutProperties::class,
+        ));
+
+        $container->resolve(Resolution::for(LazyClassWithoutProperties::class)->with(['key' => 'value']));
     }
 
     /**
@@ -1767,6 +1822,21 @@ class ContainerTest extends TestCase
         ));
 
         $container->resolve(Resolution::for(LazyClassWithNoResolution::class));
+    }
+
+    /**
+     * - A class carrying both #[Lazy] and #[NoResolution] resolved with arguments throws
+     *   InvalidResolutionException, because the lazy step refuses arguments before its
+     *   other checks.
+     */
+    #[Test]
+    public function resolveClassWithLazyAndNoResolutionWithArgumentsThrowsInvalidResolutionException(): void
+    {
+        $container = $this->buildContainer();
+
+        $this->expectException(InvalidResolutionException::class);
+
+        $container->resolve(Resolution::for(LazyClassWithNoResolution::class)->with(['key' => 'value']));
     }
 
     /**

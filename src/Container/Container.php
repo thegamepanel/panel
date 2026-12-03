@@ -21,6 +21,7 @@ use Engine\Container\Exceptions\CircularDependencyException;
 use Engine\Container\Exceptions\DependencyResolutionException;
 use Engine\Container\Exceptions\DisposalException;
 use Engine\Container\Exceptions\InvalidInvocationException;
+use Engine\Container\Exceptions\InvalidResolutionException;
 use Engine\Container\Exceptions\LifetimeException;
 use Engine\Container\Exceptions\MethodCallException;
 use Engine\Container\Exceptions\NotInstantiableException;
@@ -149,6 +150,12 @@ final class Container
         // lifetime of its own, so it's created whatever the state of the
         // cycle, and the cycle is checked when it's first used.
         if ($skipLazy === false && $this->isLazy($resolution, $binding, $class)) {
+            // A lazy resolution carries no arguments, whether it's lazy because
+            // it asks to be, or because its binding or class is.
+            if ($resolution->arguments !== []) {
+                throw InvalidResolutionException::lazyWithArguments($class);
+            }
+
             $lazyClass = $binding->concrete ?? $class;
 
             // If the binding has no instance or factory, the container would

@@ -133,19 +133,21 @@ final class Container
         // the default, once liminality is known.
         $lifetime = $this->lifetimeFor($binding, $class, $liminal);
 
-        // A 'Cycle' lifetime can only be resolved within a cycle, which also
-        // covers a lazy proxy, since it resolves through here when first used.
-        $this->guardCycle($lifetime, $class);
+        // If it has already been resolved, return it. A 'Cycle' lifetime can
+        // only be resolved within an open cycle that isn't closing, so nothing
+        // is read from one that can't be.
+        if ($this->cycleAvailable($lifetime)) {
+            $instance = $this->getResolved($resolution, $class, $liminal, $lifetime);
 
-        // If it has already been resolved, return it.
-        $instance = $this->getResolved($resolution, $class, $liminal, $lifetime);
-
-        if ($instance !== null) {
-            return $instance;
+            if ($instance !== null) {
+                return $instance;
+            }
         }
 
         // If it should be resolved lazily, check it can be, and return a
-        // lazy proxy where it has something to defer.
+        // lazy proxy where it has something to defer. A lazy proxy has no
+        // lifetime of its own, so it's created whatever the state of the
+        // cycle, and the cycle is checked when it's first used.
         if ($skipLazy === false && $this->isLazy($resolution, $binding, $class)) {
             $lazyClass = $binding->concrete ?? $class;
 
@@ -168,7 +170,10 @@ final class Container
             }
         }
 
-        // Otherwise, it's resolved fresh.
+        // Otherwise, it's resolved fresh, which a 'Cycle' lifetime can only be
+        // within the cycle.
+        $this->guardCycle($lifetime, $class);
+
         return $this->resolveFresh($resolution, $class, $binding, $liminal, $lifetime);
     }
 
@@ -416,6 +421,19 @@ final class Container
         }
 
         return $lifetime;
+    }
+
+    /**
+     * Check whether a lifetime can be resolved: always, unless it's 'Cycle'
+     * and no cycle is open, or the cycle is closing.
+     *
+     * @param Lifetime $lifetime
+     *
+     * @return bool
+     */
+    private function cycleAvailable(Lifetime $lifetime): bool
+    {
+        return $lifetime !== Lifetime::Cycle || ($this->cycleOpen && $this->cycleClosing === false);
     }
 
     /**

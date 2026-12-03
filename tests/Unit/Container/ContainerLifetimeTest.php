@@ -32,6 +32,7 @@ use Tests\Unit\Container\Fixtures\DisposableProcessClass;
 use Tests\Unit\Container\Fixtures\DisposableTransientClass;
 use Tests\Unit\Container\Fixtures\DisposalLog;
 use Tests\Unit\Container\Fixtures\LazyCycleClass;
+use Tests\Unit\Container\Fixtures\LazyCycleClassWithoutProperties;
 use Tests\Unit\Container\Fixtures\PerCycleClass;
 use Tests\Unit\Container\Fixtures\PerCycleInterface;
 use Tests\Unit\Container\Fixtures\PerProcessClass;
@@ -255,17 +256,90 @@ class ContainerLifetimeTest extends TestCase
     }
 
     /**
-     * - A lazy resolution of a 'Cycle' lifetime with no cycle open throws when it is
-     *   requested, before any proxy is made.
+     * - A lazy resolution of a 'Cycle' lifetime with no cycle open is given a lazy proxy,
+     *   since a lazy proxy has no lifetime of its own.
      */
     #[Test]
-    public function lazyCycleResolutionWithNoCycleOpenThrowsWhenRequested(): void
+    public function lazyCycleResolutionWithNoCycleOpenIsGivenAProxy(): void
+    {
+        $container = $this->buildContainer();
+
+        $proxy = $container->resolve(Resolution::for(LazyCycleClass::class));
+
+        $this->assertTrue(new ReflectionClass(LazyCycleClass::class)->isUninitializedLazyObject($proxy));
+    }
+
+    /**
+     * - A lazy resolution of a 'Cycle' lifetime while the cycle is closing is given a new
+     *   lazy proxy rather than the closing cycle's instance, and using it throws.
+     */
+    #[Test]
+    public function lazyCycleResolutionWhileClosingIsGivenAProxy(): void
+    {
+        $container = null;
+        $proxy     = null;
+        $container = $this->buildContainer(
+            new Binding(
+                ClassWithMethods::class,
+                lifetime: Lifetime::Cycle,
+                disposer: static function () use (&$container, &$proxy): void {
+                    $proxy = $container->resolve(Resolution::for(LazyCycleClass::class));
+                    $proxy->value;
+                },
+            ),
+        );
+
+        $container->openCycle();
+        $container->resolve(Resolution::for(LazyCycleClass::class), true);
+        $container->resolve(Resolution::for(ClassWithMethods::class));
+
+        try {
+            $container->closeCycle();
+            $this->fail('Closing the cycle should have thrown.');
+        } catch (DisposalException $e) {
+            $this->assertInstanceOf(LifetimeException::class, $e->failures[0]);
+            $this->assertSame(
+                sprintf('Cannot resolve "%s" with the "Cycle" lifetime while the cycle is closing', LazyCycleClass::class),
+                $e->failures[0]->getMessage(),
+            );
+        }
+
+        $this->assertTrue(new ReflectionClass(LazyCycleClass::class)->isUninitializedLazyObject($proxy));
+    }
+
+    /**
+     * - A lazy proxy of a 'Cycle' lifetime created with no cycle open resolves its
+     *   instance in whichever cycle is open when it is first used.
+     */
+    #[Test]
+    public function lazyCycleProxyCreatedWithNoCycleOpenResolvesWhenUsedInACycle(): void
+    {
+        $container = $this->buildContainer();
+
+        $proxy = $container->resolve(Resolution::for(LazyCycleClass::class));
+
+        $container->openCycle();
+
+        $this->assertSame('initialised', $proxy->value);
+        $this->assertFalse(new ReflectionClass(LazyCycleClass::class)->isUninitializedLazyObject($proxy));
+    }
+
+    /**
+     * - A lazy 'Cycle' class with no properties is given no lazy proxy, so it is resolved
+     *   eagerly and throws with no cycle open.
+     */
+    #[Test]
+    public function lazyCycleClassWithoutPropertiesThrowsWithNoCycleOpen(): void
     {
         $container = $this->buildContainer();
 
         $this->expectException(LifetimeException::class);
+        $this->expectExceptionMessage(sprintf(
+            'Cannot resolve "%s" with the "Cycle" lifetime when no cycle is open',
+            LazyCycleClassWithoutProperties::class,
+        ));
 
-        $container->resolve(Resolution::for(LazyCycleClass::class));
+        $container->resolve(Resolution::for(LazyCycleClassWithoutProperties::class));
     }
 
     /**

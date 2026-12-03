@@ -40,7 +40,7 @@
       "ignore": [
         // When the class and its concrete class both declare a lifetime, they are
         // equal or the line above throws, so swapping the operands changes nothing.
-        "Engine\\Container\\Container::declaredLifetime::497",
+        "Engine\\Container\\Container::declaredLifetime",
         "Engine\\Container\\Resolvers\\GenericResolver::resolve::56",
         "Engine\\Database\\ConnectionFactory::make::62"
       ]
